@@ -21,6 +21,13 @@ final class AppViewModel: ObservableObject {
     @Published var updatedAt: Date? = nil
     @Published var errorText: String? = nil
     @Published var marketNote: String = ""
+    @Published var signals: [SignalItem] = []
+    @Published var reminders: [ReminderItem] = Store.load("reminders", [])
+    @Published var boardsTop: [BoardItem] = []
+    @Published var boardsBottom: [BoardItem] = []
+    @Published var billboard: [BillItem] = []
+    @Published var mood = MarketMood()
+    @Published var calendar: [CalendarItem] = []
 
     func save() {
         Store.save("watchlist", watchlist)
@@ -44,6 +51,14 @@ final class AppViewModel: ObservableObject {
         if let idx = try? await QuoteService.indices() { indices = idx }
         news = await QuoteService.fastNews()
         await updateMarketNote()
+        await updateSignals()
+        let b = await QuoteService.boards()
+        if !b.top.isEmpty { boardsTop = b.top; boardsBottom = b.bottom }
+        let bb = await QuoteService.billboard()
+        if !bb.isEmpty { billboard = bb }
+        mood = await QuoteService.mood()
+        calendar = (QuoteService.macroCalendar() + (await QuoteService.liftCalendar()))
+            .sorted { $0.date < $1.date }
         save()
     }
 
@@ -55,6 +70,29 @@ final class AppViewModel: ObservableObject {
         marketNote = last >= ma60
             ? "大盘偏强：510300 在60日均线之上"
             : "大盘偏弱：510300 在60日均线之下"
+    }
+
+    private func updateSignals() async {
+        var out: [SignalItem] = []
+        for stock in watchlist {
+            if let lines = try? await QuoteService.klines(for: stock, limit: 80), lines.count >= 21 {
+                let sig = Backtester.todaySignal(closes: lines.map(\.close))
+                out.append(SignalItem(stock: stock, action: sig.action, reason: sig.reason))
+                if let q = quotes[stock.code], abs(q.changePct) >= 5 {
+                    addReminder("\(stock.name) 今天\(q.changePct >= 0 ? "涨" : "跌")了\(String(format: "%.1f", abs(q.changePct)))%，留意一下")
+                }
+            }
+        }
+        if !out.isEmpty { signals = out }
+    }
+
+    func addReminder(_ text: String) {
+        let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"
+        let today = fmt.string(from: Date())
+        guard !reminders.contains(where: { $0.text == text && $0.date == today }) else { return }
+        reminders.insert(ReminderItem(text: text, date: today), at: 0)
+        reminders = Array(reminders.prefix(50))
+        Store.save("reminders", reminders)
     }
 
     func accountValue(_ a: PaperAccount) -> Double {
@@ -129,6 +167,28 @@ struct HomeView: View {
                     }
                     if let e = vm.errorText { Text(e).font(.caption).foregroundStyle(.orange) }
                 }
+                let actionable = vm.signals.filter { $0.action != "不动" }
+                Section("今天信号") {
+                    if vm.signals.isEmpty { Text("下拉刷新看信号").foregroundStyle(.secondary) }
+                    else if actionable.isEmpty { Text("今天没有要买要卖的，都先不动") }
+                    ForEach(actionable) { sig in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(sig.action)：\(sig.stock.name)").font(.headline)
+                                .foregroundStyle(sig.action == "要买" ? .red : .green)
+                            Text(sig.reason).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                let unread = vm.reminders.filter { !$0.read }
+                if !unread.isEmpty {
+                    Section("提醒（\(unread.count)条未读）") {
+                        ForEach(unread.prefix(5)) { r in Text(r.text) }
+                        Button("全部标为已读") {
+                            for i in vm.reminders.indices { vm.reminders[i].read = true }
+                            Store.save("reminders", vm.reminders)
+                        }
+                    }
+                }
                 Section("自选") {
                     ForEach(vm.watchlist) { s in QuoteRow(stock: s) }
                 }
@@ -188,7 +248,9 @@ struct WatchlistView: View {
                     }
                 }
                 Section("我的自选（左滑删除）") {
-                    ForEach(vm.watchlist) { s in QuoteRow(stock: s) }
+                    ForEach(vm.watchlist) { s in
+                        NavigationLink { StockDetailView(stock: s) } label: { QuoteRow(stock: s) }
+                    }
                         .onDelete { vm.watchlist.remove(atOffsets: $0); vm.save() }
                 }
                 Section { Disclaimer() }
@@ -217,7 +279,8 @@ struct BacktestView: View {
                 Section("2 选打法") {
                     Picker("策略", selection: $strategy) {
                         ForEach(Strategy.allCases) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    }
+                    Text(strategy.plain).font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     Button(busy ? "计算中…" : "开始回测") { Task { await run() } }
@@ -232,6 +295,10 @@ struct BacktestView: View {
                         LabeledContent("最大回撤", value: pctText(r.maxDrawdownPct))
                         LabeledContent("交易次数", value: "\(r.trades) 次")
                         LabeledContent("胜率", value: String(format: "%.0f%%", r.winRatePct))
+                        LabeledContent("夏普比率", value: String(format: "%.2f", r.sharpe))
+                        Text("策略诊断：\(r.diagnosis)").font(.caption)
+                        Text("蒙特卡洛（打乱重抽500次，一年后）：中位 \(pctText(r.mcMedianPct))，差的情况 \(pctText(r.mcWorstPct))，好的情况 \(pctText(r.mcBestPct))。只看分布，不预测。")
+                            .font(.caption).foregroundStyle(.secondary)
                         Chart(Array(r.equity.enumerated()), id: \.offset) { i, v in
                             LineMark(x: .value("天", i), y: .value("净值", v))
                         }.frame(height: 160)
@@ -345,6 +412,13 @@ struct NewsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("更多") {
+                    NavigationLink("资金面与情绪") { MoodView() }
+                    NavigationLink("板块轮动") { BoardsView() }
+                    NavigationLink("龙虎榜") { BillboardView() }
+                    NavigationLink("重要日历") { CalendarView() }
+                    NavigationLink("提醒中心") { RemindersView() }
+                }
                 Section("国际市场（只翻译，不预测）") {
                     if vm.indices.isEmpty { Text("下拉刷新").foregroundStyle(.secondary) }
                     ForEach(vm.indices) { q in

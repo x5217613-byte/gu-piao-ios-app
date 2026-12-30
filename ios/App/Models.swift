@@ -64,3 +64,64 @@ enum Store {
         }
     }
 }
+
+struct SignalItem: Identifiable {
+    var stock: StockRef
+    var action: String      // 要买 / 要卖 / 不动
+    var reason: String
+    var id: String { stock.code }
+}
+
+struct ReminderItem: Codable, Identifiable {
+    var id = UUID()
+    var text: String
+    var date: String
+    var read: Bool = false
+}
+
+struct BoardItem: Identifiable {
+    var name: String
+    var changePct: Double
+    var inflow: Double      // 主力净流入（元）
+    var id: String { name }
+}
+
+struct BillItem: Identifiable {
+    var code: String
+    var name: String
+    var date: String
+    var reason: String
+    var netAmt: Double
+    var id: String { code + date + reason }
+}
+
+struct CalendarItem: Identifiable {
+    var date: String
+    var title: String
+    var kind: String        // 数据 / 议息 / 解禁
+    var id: String { date + title }
+}
+
+struct HealthCheck {
+    var score: Int          // 0-100 五维平均
+    var trend: Int
+    var momentum: Int
+    var valuation: Int
+    var quality: Int
+    var risk: Int
+    var pe: Double?
+    var pb: Double?
+    var roe: Double?
+    var note: String
+}
+
+struct MarketMood {
+    var turnoverYi: Double? = nil     // 两市成交额（亿）
+    var upCount: Int? = nil
+    var downCount: Int? = nil
+    var limitUp: Int? = nil
+    var limitDown: Int? = nil
+    var marginYi: Double? = nil       // 融资余额（亿）
+    var marginDate: String = ""
+    var northNote: String = ""
+}
