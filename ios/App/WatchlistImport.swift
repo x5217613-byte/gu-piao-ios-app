@@ -93,7 +93,7 @@ let parts = s.split(separator: " ").map(String.init)
 for p in parts {
 let cleaned = p.trimmingCharacters(in:.whitespaces)
 guard cleaned.count >= 2, cleaned.count <= 12 else { continue}
-guard!stopwords.contains(cleaned) else { continue}
+guard !stopwords.contains(cleaned) else { continue}
 // 至少两个汉字，或 ETF 这类纯字母基金名不单独认（容易误认）
 let han = cleaned.filter { $0.unicodeScalars.first.map { $0.value >= 0x4E00 && $0.value <= 0x9FFF}?? false}.count
 if han >= 2 { return cleaned}
@@ -114,13 +114,13 @@ for (i, line) in norm.enumerated() {
 let ns = line as NSString
 for m in regex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
 let code = ns.substring(with: m.range(at: 1))
-guard isValidCode(code),!seen.contains(code) else { continue}
+guard isValidCode(code), !seen.contains(code) else { continue}
 seen.insert(code)
 var name = nameIn(line)
 if name == nil {
 // 名称常在代码的上一行或下一行
 for j in [i - 1, i + 1] where norm.indices.contains(j) {
-if let n = nameIn(norm[j]),!norm[j].contains(where: \.isNumber) || norm[j].count <= 12 {
+if let n = nameIn(norm[j]), !norm[j].contains(where: \.isNumber) || norm[j].count <= 12 {
 name = n; usedNameLines.insert(j); break
 }
 }
@@ -128,20 +128,20 @@ name = n; usedNameLines.insert(j); break
 let already = existing.contains(code)
 found.append(ImportCandidate(code: code,
 name: name?? StockRef.infer(code: code).name,
-selected:!already, already: already))
+selected: !already, already: already))
 }
 }
 
 // 没有代码、只有名称的行（同花顺等自选截图常这样）
 var nameOnly: [String] = []
 let pairedNames = Set(found.map(\.name))
-for (i, line) in norm.enumerated() where!usedNameLines.contains(i) {
-guard!line.contains("%") else { continue}
+for (i, line) in norm.enumerated() where !usedNameLines.contains(i) {
+guard !line.contains("%") else { continue}
 // 整行基本就是一个名称（可带少量数字后缀如 ETF 代码位已处理）
 let trimmed = line.trimmingCharacters(in:.whitespaces)
 guard trimmed.count >= 2, trimmed.count <= 12 else { continue}
 guard let n = nameIn(trimmed), n == trimmed.replacingOccurrences(of: " ", with: "") else { continue}
-guard!pairedNames.contains(n),!nameOnly.contains(n) else { continue}
+guard !pairedNames.contains(n), !nameOnly.contains(n) else { continue}
 nameOnly.append(n)
 if nameOnly.count >= 30 { break}
 }
@@ -161,7 +161,7 @@ struct WatchlistImportView: View {
 @State private var busy = false
 @State private var message = ""
 
-private var selectedCount: Int { candidates.filter { $0.selected &&!$0.already}.count}
+private var selectedCount: Int { candidates.filter { $0.selected && !$0.already}.count}
 
 var body: some View {
 let t = AppTheme.current(raw)
@@ -189,7 +189,7 @@ ProgressView()
 Text("识别中…").foregroundStyle(t.dim)
 }
 }
-if!images.isEmpty {
+if !images.isEmpty {
 ScrollView(.horizontal, showsIndicators: false) {
 HStack(spacing: 8) {
 ForEach(Array(images.enumerated()), id: \.offset) { _, img in
@@ -200,12 +200,12 @@ Image(uiImage: img).resizable().scaledToFill()
 }
 }
 }
-if!message.isEmpty {
+if !message.isEmpty {
 Text(message).font(.subheadline).foregroundStyle(t.dim)
 }
 }
 
-if!candidates.isEmpty {
+if !candidates.isEmpty {
 SpaceCard {
 CardTitle(title: "识别到 \(candidates.count) 只", sub: "勾选要导入的")
 ForEach($candidates) { $cand in
@@ -248,7 +248,7 @@ Button("关闭") { dismiss()}
 }
 }
 .onChange(of: pickerItems) { items in
-guard!items.isEmpty else { return}
+guard !items.isEmpty else { return}
 Task { await load(items)}
 }
 }
@@ -271,10 +271,10 @@ var out = parsed.found
 var unresolved = 0
 for name in parsed.nameOnly {
 if let ref = await QuoteService.searchStock(name) {
-guard!out.contains(where: { $0.code == ref.code}) else { continue}
+guard !out.contains(where: { $0.code == ref.code}) else { continue}
 let already = existing.contains(ref.code)
 out.append(ImportCandidate(code: ref.code, name: ref.name,
-selected:!already, already: already))
+selected: !already, already: already))
 } else {
 unresolved += 1
 }
@@ -292,8 +292,8 @@ message = "核对一下，没认错就点导入。"
 
 private func importSelected() {
 let existing = Set(vm.watchlist.map(\.code))
-let toAdd = candidates.filter { $0.selected &&!$0.already &&!existing.contains($0.code)}
-guard!toAdd.isEmpty else { return}
+let toAdd = candidates.filter { $0.selected && !$0.already && !existing.contains($0.code)}
+guard !toAdd.isEmpty else { return}
 vm.watchlist += toAdd.map { StockRef(code: $0.code, name: $0.name)}
 vm.save()
 let added = Set(toAdd.map(\.code))
