@@ -18,7 +18,7 @@ enum WatchlistOCR {
 /// 识别一张图里的全部文字行（按从上到下、从左到右排）
 static func recognize(_ image: UIImage) async -> [String] {
 guard let cg = image.cgImage else { return []}
-let orientation = CGImagePropertyOrientation(image.imageOrientation)
+let orientation = CGImagePropertyOrientation(rawValue: UInt32(image.imageOrientation.rawValue)) ?? .up
 return await Task.detached(priority:.userInitiated) {
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
