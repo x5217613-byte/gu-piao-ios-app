@@ -7,9 +7,10 @@ struct StockDetailView: View {
     @State private var anns: [NewsItem] = []
     @State private var loading = true
     var body: some View {
-        List {
-            Section("行情") { QuoteRow(stock: stock) }
-            Section("个股体检（五维，只翻译不预测）") {
+        PageScroll {
+            SpaceCard { CardTitle(title: "行情"); QuoteRow(stock: stock) }
+            SpaceCard {
+                CardTitle(title: "个股体检", sub: "五维，只翻译不预测")
                 if loading { Text("体检中…").foregroundStyle(.secondary) }
                 else if let h = health {
                     Text("综合 \(h.score) 分").font(.title3.bold())
@@ -24,7 +25,8 @@ struct StockDetailView: View {
                     Text(h.note).font(.caption).foregroundStyle(.secondary)
                 } else { Text("数据拉取失败，下拉重试").foregroundStyle(.secondary) }
             }
-            Section("公告") {
+            SpaceCard {
+                CardTitle(title: "公告")
                 if anns.isEmpty { Text("暂无公告或拉取失败").foregroundStyle(.secondary) }
                 ForEach(anns) { a in
                     VStack(alignment: .leading, spacing: 2) {
@@ -33,7 +35,6 @@ struct StockDetailView: View {
                     }
                 }
             }
-            Section { Disclaimer() }
         }
         .themeBackground()
         .navigationTitle(stock.name)
@@ -78,8 +79,9 @@ struct StockDetailView: View {
 struct MoodView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
-        List {
-            Section("资金面与情绪（东财延迟）") {
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "资金面与情绪（东财延迟）")
                 if let t = vm.mood.turnoverYi {
                     LabeledContent("两市成交额", value: String(format: "%.0f亿", t))
                 }
@@ -98,7 +100,6 @@ struct MoodView: View {
                 }
                 Text(vm.mood.northNote).font(.caption).foregroundStyle(.secondary)
             }
-            Section { Disclaimer() }
         }
         .themeBackground()
         .navigationTitle("资金面与情绪")
@@ -109,17 +110,18 @@ struct MoodView: View {
 struct BoardsView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
-        List {
-            Section("涨幅靠前板块") {
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "涨幅靠前板块")
                 if vm.boardsTop.isEmpty { Text("数据拉取失败，下拉重试").foregroundStyle(.secondary) }
                 ForEach(vm.boardsTop) { b in BoardRow(b: b) }
             }
-            Section("跌幅靠前板块") {
+            SpaceCard {
+                CardTitle(title: "跌幅靠前板块")
                 ForEach(vm.boardsBottom) { b in BoardRow(b: b) }
             }
-            Section {
+            SpaceCard {
                 Text("板块轮动只说明钱今天去了哪，不代表明天还去。").font(.caption).foregroundStyle(.secondary)
-                Disclaimer()
             }
         }
         .themeBackground()
@@ -145,8 +147,9 @@ struct BoardRow: View {
 struct BillboardView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
-        List {
-            Section("龙虎榜净买入靠前\(vm.billboard.first.map { "（\($0.date)）" } ?? "")") {
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "龙虎榜净买入靠前\(vm.billboard.first.map { "（\($0.date)）" } ?? "")")
                 if vm.billboard.isEmpty { Text("数据拉取失败，下拉重试").foregroundStyle(.secondary) }
                 ForEach(vm.billboard) { item in
                     VStack(alignment: .leading, spacing: 2) {
@@ -160,9 +163,8 @@ struct BillboardView: View {
                     }
                 }
             }
-            Section {
+            SpaceCard {
                 Text("上榜只说明波动大、资金进出多，不等于会涨。").font(.caption).foregroundStyle(.secondary)
-                Disclaimer()
             }
         }
         .themeBackground()
@@ -174,8 +176,9 @@ struct BillboardView: View {
 struct CalendarView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
-        List {
-            Section("未来重要事件（预计为惯例窗口）") {
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "未来重要事件（预计为惯例窗口）")
                 if vm.calendar.isEmpty { Text("下拉刷新").foregroundStyle(.secondary) }
                 ForEach(vm.calendar) { item in
                     HStack {
@@ -186,7 +189,6 @@ struct CalendarView: View {
                     }
                 }
             }
-            Section { Disclaimer() }
         }
         .themeBackground()
         .navigationTitle("重要日历")
@@ -197,8 +199,9 @@ struct CalendarView: View {
 struct RemindersView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
-        List {
-            Section("提醒中心") {
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "提醒中心")
                 if vm.reminders.isEmpty { Text("暂无提醒。自选涨跌超5%会出现在这里。").foregroundStyle(.secondary) }
                 ForEach(vm.reminders) { r in
                     VStack(alignment: .leading, spacing: 2) {
@@ -213,7 +216,6 @@ struct RemindersView: View {
                     }
                 }
             }
-            Section { Disclaimer() }
         }
         .themeBackground()
         .navigationTitle("提醒中心")

@@ -20,7 +20,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var accent: Color {
         switch self {
-        case .navy: return Color(red: 1.0, green: 0.62, blue: 0.10)
+        case .navy: return Color(red: 0.96, green: 0.71, blue: 0.27)
         case .light: return Color(red: 0.05, green: 0.45, blue: 0.95)
         case .emerald: return Color(red: 0.10, green: 0.85, blue: 0.60)
         case .obsidian: return Color(red: 0.95, green: 0.75, blue: 0.30)
@@ -30,7 +30,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
     var backgroundTop: Color {
         switch self {
-        case .navy: return Color(red: 0.04, green: 0.11, blue: 0.22)
+        case .navy: return Color(red: 0.05, green: 0.082, blue: 0.149)
         case .light: return Color(red: 0.94, green: 0.97, blue: 1.00)
         case .emerald: return Color(red: 0.02, green: 0.16, blue: 0.13)
         case .obsidian: return Color(red: 0.09, green: 0.09, blue: 0.10)
@@ -40,7 +40,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
     var backgroundBottom: Color {
         switch self {
-        case .navy: return Color(red: 0.02, green: 0.05, blue: 0.12)
+        case .navy: return Color(red: 0.039, green: 0.063, blue: 0.114)
         case .light: return Color(red: 0.87, green: 0.92, blue: 0.99)
         case .emerald: return Color(red: 0.01, green: 0.07, blue: 0.06)
         case .obsidian: return Color(red: 0.00, green: 0.00, blue: 0.00)
@@ -99,7 +99,6 @@ struct ThemePickerView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .themeBackground()
         .themeBackground()
         .navigationTitle("换颜色")
     }
@@ -225,87 +224,237 @@ final class AppViewModel: ObservableObject {
     }
 }
 
-struct ContentView: View {
+// MARK: - 照股票空间的界面：深蓝卡片、金色按键、结论先行
+
+extension AppTheme {
+    var surface: Color {
+        switch self {
+        case .navy: return Color(red: 0.067, green: 0.102, blue: 0.173)
+        case .light: return .white
+        case .emerald: return Color(red: 0.04, green: 0.14, blue: 0.11)
+        case .obsidian: return Color(red: 0.11, green: 0.11, blue: 0.12)
+        case .purple: return Color(red: 0.14, green: 0.09, blue: 0.24)
+        case .crimson: return Color(red: 0.18, green: 0.06, blue: 0.07)
+        }
+    }
+    var surface2: Color {
+        switch self {
+        case .navy: return Color(red: 0.086, green: 0.133, blue: 0.227)
+        case .light: return Color(red: 0.95, green: 0.965, blue: 0.985)
+        case .emerald: return Color(red: 0.06, green: 0.20, blue: 0.16)
+        case .obsidian: return Color(red: 0.16, green: 0.16, blue: 0.17)
+        case .purple: return Color(red: 0.20, green: 0.13, blue: 0.33)
+        case .crimson: return Color(red: 0.25, green: 0.08, blue: 0.09)
+        }
+    }
+    var border: Color {
+        switch self {
+        case .navy: return Color(red: 0.133, green: 0.20, blue: 0.329)
+        case .light: return Color(red: 0.83, green: 0.86, blue: 0.93)
+        case .emerald: return Color(red: 0.10, green: 0.32, blue: 0.25)
+        case .obsidian: return Color(red: 0.25, green: 0.25, blue: 0.27)
+        case .purple: return Color(red: 0.30, green: 0.20, blue: 0.48)
+        case .crimson: return Color(red: 0.38, green: 0.14, blue: 0.15)
+        }
+    }
+    var dim: Color {
+        self == .light ? Color(red: 0.28, green: 0.35, blue: 0.48)
+                       : Color(red: 0.66, green: 0.74, blue: 0.85)
+    }
+    var onAccent: Color { self == .light ? .white : Color(red: 0.10, green: 0.07, blue: 0.02) }
+    var up: Color { Color(red: 1.0, green: 0.36, blue: 0.38) }
+    var down: Color { Color(red: 0.18, green: 0.84, blue: 0.54) }
+}
+
+func pctText(_ v: Double) -> String { String(format: "%+.2f%%", v) }
+func moneyText(_ v: Double) -> String {
+    let f = NumberFormatter(); f.numberStyle = .decimal; f.maximumFractionDigits = 0
+    return (f.string(from: NSNumber(value: v)) ?? String(format: "%.0f", v)) + "元"
+}
+
+struct SpaceCard<Content: View>: View {
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    var goldBorder = false
+    @ViewBuilder var content: Content
+    var body: some View {
+        let t = AppTheme.current(raw)
+        VStack(alignment: .leading, spacing: 10) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(t.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(goldBorder ? t.accent.opacity(0.7) : t.border, lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+}
+
+struct CardTitle: View {
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    let title: String
+    var sub: String? = nil
+    var trailing: String? = nil
+    var action: (() -> Void)? = nil
+    var body: some View {
+        let t = AppTheme.current(raw)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.title3.bold())
+            if let sub { Text(sub).font(.subheadline).foregroundStyle(t.dim) }
+            Spacer()
+            if let trailing, let action {
+                Button(action: action) {
+                    Text(trailing).font(.subheadline)
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .overlay(Capsule().strokeBorder(t.border))
+                }.foregroundStyle(.primary)
+            }
+        }
+    }
+}
+
+struct Disclaimer: View {
     @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
     var body: some View {
+        Text("仅供研究学习，不构成投资建议；不连真实账户、不自动下单。延迟行情，非实时逐笔。")
+            .font(.footnote).foregroundStyle(AppTheme.current(raw).dim)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct PageScroll<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Disclaimer()
+                content
+            }
+            .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 24)
+        }
+        .themeBackground()
+    }
+}
+
+struct ContentView: View {
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    @State private var tab = 0
+    var body: some View {
         let theme = AppTheme.current(raw)
-        TabView {
-            HomeView().tabItem { Label("首页", systemImage: "house") }
-            WatchlistView().tabItem { Label("自选", systemImage: "star") }
-            BacktestView().tabItem { Label("回测", systemImage: "chart.line.uptrend.xyaxis") }
-            PaperView().tabItem { Label("模拟", systemImage: "person.crop.circle") }
-            NewsView().tabItem { Label("消息面", systemImage: "newspaper") }
+        TabView(selection: $tab) {
+            HomeView(tab: $tab).tabItem { Label("首页", systemImage: "house") }.tag(0)
+            WatchlistView().tabItem { Label("自选", systemImage: "star") }.tag(1)
+            BacktestView().tabItem { Label("回测", systemImage: "chart.line.uptrend.xyaxis") }.tag(2)
+            PaperView().tabItem { Label("模拟", systemImage: "wallet.pass") }.tag(3)
+            MoreView().tabItem { Label("更多", systemImage: "person.crop.circle") }.tag(4)
         }
         .tint(theme.accent)
         .preferredColorScheme(theme.scheme)
     }
 }
 
-func pctText(_ v: Double) -> String { String(format: "%+.2f%%", v) }
-func moneyText(_ v: Double) -> String { String(format: "%.0f元", v) }
-
-struct Disclaimer: View {
-    var body: some View {
-        Text("免费延迟行情 · 仅供研究学习，不构成投资建议 · 不连真实账户")
-            .font(.caption2).foregroundStyle(.secondary)
-    }
-}
+// MARK: 首页
 
 struct HomeView: View {
     @EnvironmentObject var vm: AppViewModel
-    @State private var showTheme = false
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    @Binding var tab: Int
+    @State private var showAllSignals = false
+    @State private var showNews = false
+    @State private var refreshing = false
     var body: some View {
+        let t = AppTheme.current(raw)
+        let actionable = vm.signals.filter { $0.action != "不动" }
+        let unread = vm.reminders.filter { !$0.read }.count
+        let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
+        let principal = vm.accounts.reduce(0) { $0 + $1.principal }
+        let pnl = total - principal
         NavigationStack {
-            List {
-                Section("今日要点") {
-                    Text(vm.marketNote.isEmpty ? "点刷新看大盘强弱" : vm.marketNote).font(.headline)
-                    let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
-                    let principal = vm.accounts.reduce(0) { $0 + $1.principal }
-                    Text("模拟合计 \(moneyText(total))，\(total >= principal ? "赚" : "亏") \(moneyText(abs(total - principal)))")
-                    if let t = vm.updatedAt {
-                        Text("行情更新于 \(t.formatted(date: .omitted, time: .standard))，盘中每分钟自动刷新")
-                            .font(.caption).foregroundStyle(.secondary)
+            PageScroll {
+                SpaceCard {
+                    Text("今日要点").font(.title2.bold())
+                    Text(vm.marketNote.isEmpty ? "大盘状态加载中，点刷新行情看结论。" : vm.marketNote + "，策略会更保守、少开新仓。")
+                        .font(.body)
+                    if let q = vm.quotes["510300"] {
+                        Text("510300 现价 \(String(format: "%.3f", q.price)) · 延迟行情")
+                            .font(.subheadline).foregroundStyle(t.dim)
+                    }
+                    HStack(spacing: 8) {
+                        miniStat("今天信号",
+                                 vm.signals.isEmpty ? "还没算" : (actionable.isEmpty ? "不用动" : "\(actionable.count) 只要动"),
+                                 "全部自选") { tab = 1 }
+                        miniStat("模拟盈亏",
+                                 "\(pnl >= 0 ? "+" : "−")\(moneyText(abs(pnl)))",
+                                 "\(vm.accounts.count) 户合计",
+                                 color: pnl >= 0 ? t.up : t.down) { tab = 3 }
+                        miniStat("提醒",
+                                 unread > 0 ? "\(unread) 条未读" : "没有新的",
+                                 "信号 · 调仓",
+                                 color: unread > 0 ? t.accent : nil) { tab = 4 }
+                    }
+                    // 四个大按键
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        quickBtn(refreshing ? "刷新中…" : "刷新行情", "信号+模拟一起更新", filled: true) {
+                            refreshing = true
+                            Task { await vm.refresh(); refreshing = false }
+                        }
+                        quickBtn("开始回测", "三步看赚不赚钱") { tab = 2 }
+                        quickBtn("模拟账户", "纸上交易看盈亏") { tab = 3 }
+                        quickBtn("消息面", "国际 · 资金 · 板块") { showNews = true }
+                    }
+                    if let at = vm.updatedAt {
+                        Text("行情更新于 \(at.formatted(date: .omitted, time: .shortened)) · 盘中每分钟自动刷新 · 免费延迟")
+                            .font(.caption).foregroundStyle(t.dim)
                     }
                     if let e = vm.errorText { Text(e).font(.caption).foregroundStyle(.orange) }
                 }
-                let actionable = vm.signals.filter { $0.action != "不动" }
-                Section("今天信号") {
-                    if vm.signals.isEmpty { Text("下拉刷新看信号").foregroundStyle(.secondary) }
-                    else if actionable.isEmpty { Text("今天没有要买要卖的，都先不动") }
-                    ForEach(actionable) { sig in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(sig.action)：\(sig.stock.name)").font(.headline)
-                                .foregroundStyle(sig.action == "要买" ? .red : .green)
-                            Text(sig.reason).font(.caption).foregroundStyle(.secondary)
+                if unread > 0 {
+                    Button { tab = 4 } label: {
+                        Text("有 \(unread) 条新提醒（新信号/模拟调仓），点开看 ›")
+                            .font(.body.weight(.semibold)).foregroundStyle(t.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(t.accent.opacity(0.10))
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(t.accent.opacity(0.6)))
+                    }
+                }
+                SpaceCard {
+                    CardTitle(title: "今天信号", sub: "买、卖还是等", trailing: "全部自选 ›") { tab = 1 }
+                    if vm.signals.isEmpty {
+                        Text("还没有信号数据。点上面的「刷新行情」算一次。").foregroundStyle(t.dim)
+                    } else {
+                        if actionable.isEmpty {
+                            Text("今天不用动：\(vm.signals.count) 只自选都在持有或空仓等待，没有新信号。")
+                        }
+                        let shown = showAllSignals ? vm.signals : (actionable.isEmpty ? vm.signals : actionable)
+                        ForEach(shown) { sig in SignalRow(sig: sig) }
+                        if !actionable.isEmpty && vm.signals.count > actionable.count {
+                            Button(showAllSignals ? "收起，只看要动的" : "展开全部 \(vm.signals.count) 只信号（含不用动的）") {
+                                showAllSignals.toggle()
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.border))
+                            .foregroundStyle(t.accent)
                         }
                     }
                 }
-                let unread = vm.reminders.filter { !$0.read }
-                if !unread.isEmpty {
-                    Section("提醒（\(unread.count)条未读）") {
-                        ForEach(unread.prefix(5)) { r in Text(r.text) }
-                        Button("全部标为已读") {
-                            for i in vm.reminders.indices { vm.reminders[i].read = true }
-                            Store.save("reminders", vm.reminders)
-                        }
+                SpaceCard {
+                    CardTitle(title: "模拟账户", sub: "纸上交易 · 收盘调仓", trailing: "全部账户 ›") { tab = 3 }
+                    PnlBoard()
+                }
+                SpaceCard {
+                    CardTitle(title: "消息面", sub: "先看自己的信号和盈亏", trailing: "全部 ›") { showNews = true }
+                    if let first = vm.indices.first {
+                        Text("\(first.name) \(String(format: "%.2f", first.price))（\(pctText(first.changePct))）· 只翻译不预测")
+                            .foregroundStyle(t.dim)
+                    } else {
+                        Text("下拉刷新看国际市场").foregroundStyle(t.dim)
                     }
                 }
-                Section("自选") {
-                    ForEach(vm.watchlist) { s in QuoteRow(stock: s) }
-                }
-                Section { Disclaimer() }
             }
-            .themeBackground()
             .navigationTitle("股票量化")
-            .toolbar {
-                Button { showTheme = true } label: {
-                    Image(systemName: "paintpalette")
-                }
-                .accessibilityLabel("换颜色")
-            }
-            .sheet(isPresented: $showTheme) {
-                NavigationStack { ThemePickerView() }
-            }
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $showNews) { NewsView() }
             .refreshable { await vm.refresh() }
             .task {
                 await vm.refresh()
@@ -316,39 +465,157 @@ struct HomeView: View {
             }
         }
     }
+
+    private func miniStat(_ label: String, _ value: String, _ sub: String,
+                          color: Color? = nil, action: @escaping () -> Void) -> some View {
+        let t = AppTheme.current(raw)
+        return Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.caption).foregroundStyle(t.dim)
+                Text(value).font(.body.bold()).foregroundStyle(color ?? .primary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Text(sub).font(.caption).foregroundStyle(t.dim)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(t.surface2)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain)
+    }
+
+    private func quickBtn(_ title: String, _ sub: String, filled: Bool = false,
+                          action: @escaping () -> Void) -> some View {
+        let t = AppTheme.current(raw)
+        return Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.bold())
+                Text(sub).font(.caption).opacity(0.75)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(filled ? t.accent : t.surface2)
+            .foregroundStyle(filled ? t.onAccent : .primary)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(filled ? Color.clear : t.border))
+        }.buttonStyle(.plain)
+    }
 }
 
-struct QuoteRow: View {
+struct SignalRow: View {
     @EnvironmentObject var vm: AppViewModel
-    let stock: StockRef
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    let sig: SignalItem
     var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(stock.name)
-                Text(stock.code).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let q = vm.quotes[stock.code] {
-                VStack(alignment: .trailing) {
-                    Text(String(format: "%.3f", q.price))
-                    Text(pctText(q.changePct))
-                        .foregroundStyle(q.changePct >= 0 ? .red : .green)
-                        .font(.caption)
+        let t = AppTheme.current(raw)
+        let chip = sig.action == "要买" ? "买入" : (sig.action == "要卖" ? "卖出" : "空仓")
+        let chipColor = sig.action == "要买" ? t.up : (sig.action == "要卖" ? t.down : t.dim)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text(chip).font(.body.bold()).foregroundStyle(chipColor)
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .background(chipColor.opacity(0.15))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                Text(sig.stock.name).font(.headline)
+                Text(sig.stock.code).font(.subheadline).foregroundStyle(t.dim)
+                Spacer()
+                if let q = vm.quotes[sig.stock.code] {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(String(format: q.price < 10 ? "%.3f" : "%.2f", q.price)).font(.body.bold())
+                        Text(pctText(q.changePct)).font(.subheadline.bold())
+                            .foregroundStyle(q.changePct >= 0 ? t.up : t.down)
+                    }
                 }
-            } else { Text("—").foregroundStyle(.secondary) }
+            }
+            Text(sig.reason).font(.subheadline).foregroundStyle(t.dim)
+        }
+        .padding(14)
+        .background(t.surface2)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// 盈亏展示板：合计 + 每户一行，点行去模拟页
+struct PnlBoard: View {
+    @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    var showTotal = true
+    var body: some View {
+        let t = AppTheme.current(raw)
+        let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
+        let principal = vm.accounts.reduce(0) { $0 + $1.principal }
+        let pnl = total - principal
+        VStack(alignment: .leading, spacing: 8) {
+            if showTotal {
+                HStack {
+                    Text("合计").foregroundStyle(t.dim)
+                    Spacer()
+                    Text("\(moneyText(total)) · \(pnl >= 0 ? "赚" : "亏") \(moneyText(abs(pnl)))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
+                        .font(.headline)
+                        .foregroundStyle(pnl >= 0 ? t.up : t.down)
+                }
+            }
+            ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
+                let v = vm.accountValue(a); let p = v - a.principal
+                HStack(spacing: 8) {
+                    Text("#\(i + 1)").font(.caption.bold())
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(t.accent.opacity(0.18)).foregroundStyle(t.accent)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(a.name).font(.body.weight(.semibold))
+                        Text(a.positions.isEmpty ? "空仓" : "持有 " + a.positions.map { "\($0.name) \($0.shares)股" }.joined(separator: "、"))
+                            .font(.caption).foregroundStyle(t.dim).lineLimit(1)
+                    }
+                    Spacer()
+                    Text("\(p >= 0 ? "赚" : "亏") \(moneyText(abs(p)))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
+                        .font(.body.bold()).foregroundStyle(p >= 0 ? t.up : t.down)
+                }
+                .padding(12).background(t.surface2)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
         }
     }
 }
 
+struct QuoteRow: View {
+    @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    let stock: StockRef
+    var body: some View {
+        let t = AppTheme.current(raw)
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(stock.name).font(.headline)
+                Text(stock.code).font(.caption).foregroundStyle(t.dim)
+            }
+            Spacer()
+            if let q = vm.quotes[stock.code] {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(String(format: q.price < 10 ? "%.3f" : "%.2f", q.price)).font(.headline)
+                    Text(pctText(q.changePct)).font(.subheadline.bold())
+                        .foregroundStyle(q.changePct >= 0 ? t.up : t.down)
+                }
+            } else { Text("—").foregroundStyle(t.dim) }
+        }
+    }
+}
+
+// MARK: 自选
+
 struct WatchlistView: View {
     @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
     @State private var newCode = ""
     var body: some View {
+        let t = AppTheme.current(raw)
         NavigationStack {
-            List {
-                Section {
-                    HStack {
-                        TextField("输入6位代码，如 510300", text: $newCode).keyboardType(.numberPad)
+            PageScroll {
+                SpaceCard {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(t.dim)
+                        TextField("搜股票：输入6位代码，如 510300", text: $newCode)
+                            .keyboardType(.numberPad)
                         Button("添加") {
                             let c = newCode.trimmingCharacters(in: .whitespaces)
                             guard c.count == 6, c.allSatisfy(\.isNumber),
@@ -356,22 +623,40 @@ struct WatchlistView: View {
                             vm.watchlist.append(.infer(code: c)); vm.save(); newCode = ""
                             Task { await vm.refresh() }
                         }
+                        .font(.body.bold()).foregroundStyle(t.onAccent)
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                        .background(t.accent).clipShape(RoundedRectangle(cornerRadius: 12))
                     }
+                    .padding(10).background(t.surface2)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(t.border))
                 }
-                Section("我的自选（左滑删除）") {
+                SpaceCard {
+                    CardTitle(title: "我的自选", sub: "点开看详情 · 长按删除")
                     ForEach(vm.watchlist) { s in
-                        NavigationLink { StockDetailView(stock: s) } label: { QuoteRow(stock: s) }
+                        NavigationLink { StockDetailView(stock: s) } label: {
+                            QuoteRow(stock: s)
+                                .padding(14).background(t.surface2)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                vm.watchlist.removeAll { $0.code == s.code }; vm.save()
+                            } label: { Label("删除自选", systemImage: "trash") }
+                        }
                     }
-                        .onDelete { vm.watchlist.remove(atOffsets: $0); vm.save() }
+                    if vm.watchlist.isEmpty { Text("还没有自选，上面输入代码添加。").foregroundStyle(t.dim) }
                 }
-                Section { Disclaimer() }
             }
-            .themeBackground()
             .navigationTitle("自选")
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable { await vm.refresh() }
         }
     }
 }
+
+// MARK: 回测
 
 struct BacktestView: View {
     @EnvironmentObject var vm: AppViewModel
@@ -382,47 +667,54 @@ struct BacktestView: View {
     @State private var busy = false
     @State private var note = ""
     var body: some View {
+        let t = AppTheme.current(raw)
         NavigationStack {
-            Form {
-                Section("1 选股票") {
+            PageScroll {
+                SpaceCard {
+                    Text("1 选股票").font(.subheadline).foregroundStyle(t.dim)
                     Picker("股票", selection: $stock) {
                         ForEach(vm.watchlist) { s in Text("\(s.name) \(s.code)").tag(s) }
-                    }
-                }
-                Section("2 选打法") {
+                    }.pickerStyle(.menu).tint(t.accent)
+                    Divider().overlay(t.border)
+                    Text("2 选打法").font(.subheadline).foregroundStyle(t.dim)
                     Picker("策略", selection: $strategy) {
                         ForEach(Strategy.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    Text(strategy.plain).font(.caption).foregroundStyle(.secondary)
-                }
-                Section {
+                    }.pickerStyle(.menu).tint(t.accent)
+                    Text(strategy.plain).font(.subheadline).foregroundStyle(t.dim)
                     Button(busy ? "计算中…" : "开始回测") { Task { await run() } }
                         .disabled(busy)
-                    if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.orange) }
+                        .font(.headline).foregroundStyle(t.onAccent)
+                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                        .background(t.accent).clipShape(RoundedRectangle(cornerRadius: 14))
+                    if !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(.orange) }
                 }
                 if let r = result {
-                    Section("3 看结果（近3年，前复权）") {
+                    SpaceCard {
+                        CardTitle(title: "3 看结果", sub: "近3年 · 前复权")
                         Text(r.holding ? "最新信号：持有" : "最新信号：空仓等待").font(.headline)
-                        LabeledContent("累计收益", value: pctText(r.totalReturnPct))
-                        LabeledContent("年化收益", value: pctText(r.annualPct))
-                        LabeledContent("最大回撤", value: pctText(r.maxDrawdownPct))
-                        LabeledContent("交易次数", value: "\(r.trades) 次")
-                        LabeledContent("胜率", value: String(format: "%.0f%%", r.winRatePct))
-                        LabeledContent("夏普比率", value: String(format: "%.2f", r.sharpe))
-                        Text("策略诊断：\(r.diagnosis)").font(.caption)
+                        metric("累计收益", pctText(r.totalReturnPct), r.totalReturnPct >= 0 ? t.up : t.down)
+                        metric("年化收益", pctText(r.annualPct), nil)
+                        metric("最大回撤", pctText(r.maxDrawdownPct), t.down)
+                        metric("交易次数", "\(r.trades) 次", nil)
+                        metric("胜率", String(format: "%.0f%%", r.winRatePct), nil)
+                        metric("夏普比率", String(format: "%.2f", r.sharpe), nil)
+                        Text("策略诊断：\(r.diagnosis)").font(.subheadline)
                         Text("蒙特卡洛（打乱重抽500次，一年后）：中位 \(pctText(r.mcMedianPct))，差的情况 \(pctText(r.mcWorstPct))，好的情况 \(pctText(r.mcBestPct))。只看分布，不预测。")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(t.dim)
                         Chart(Array(r.equity.enumerated()), id: \.offset) { i, v in
                             LineMark(x: .value("天", i), y: .value("净值", v))
-                                .foregroundStyle(AppTheme.current(raw).accent)
+                                .foregroundStyle(t.accent)
                         }.frame(height: 160)
                     }
                 }
-                Section { Disclaimer() }
             }
-            .themeBackground()
             .navigationTitle("回测")
+            .navigationBarTitleDisplayMode(.inline)
         }
+    }
+    private func metric(_ k: String, _ v: String, _ color: Color?) -> some View {
+        HStack { Text(k).foregroundStyle(AppTheme.current(raw).dim); Spacer()
+            Text(v).font(.body.bold()).foregroundStyle(color ?? .primary) }
     }
     private func run() async {
         busy = true; note = ""
@@ -435,48 +727,97 @@ struct BacktestView: View {
     }
 }
 
+// MARK: 模拟
+
 struct PaperView: View {
     @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
     @State private var tradeStock: StockRef? = nil
+    @State private var showNew = false
     var body: some View {
+        let t = AppTheme.current(raw)
+        let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
+        let principal = vm.accounts.reduce(0) { $0 + $1.principal }
+        let pnl = total - principal
+        let heldCount = vm.accounts.reduce(0) { $0 + $1.positions.count }
         NavigationStack {
-            List {
-                ForEach(vm.accounts) { a in
-                    Section {
-                        let value = vm.accountValue(a)
-                        let pnl = value - a.principal
-                        Text("总资产 \(moneyText(value)) · \(pnl >= 0 ? "赚" : "亏") \(moneyText(abs(pnl)))（\(pctText(a.principal > 0 ? pnl / a.principal * 100 : 0))）")
-                            .font(.headline)
-                        Text("现金 \(moneyText(a.cash))").font(.caption).foregroundStyle(.secondary)
-                        ForEach(a.positions) { p in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(p.name)
-                                    Text("\(p.shares)股 · 成本 \(String(format: "%.3f", p.cost))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if let q = vm.quotes[p.code] {
-                                    Text(pctText((q.price / p.cost - 1) * 100))
-                                        .foregroundStyle(q.price >= p.cost ? .red : .green)
+            PageScroll {
+                SpaceCard(goldBorder: true) {
+                    Text("结论：\(vm.accounts.count) 个模拟账户现在一共值 \(moneyText(total))，\(pnl >= 0 ? "赚了" : "亏了") \(moneyText(abs(pnl)))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))），手里持有 \(heldCount) 只股票。这是纸上交易模拟，不是真实账户。")
+                        .font(.body)
+                }
+                SpaceCard {
+                    CardTitle(title: "盈亏展示", sub: "各算各的")
+                    PnlBoard(showTotal: false)
+                }
+                ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
+                    let v = vm.accountValue(a); let p = v - a.principal
+                    SpaceCard {
+                        HStack {
+                            Text("#\(i + 1) \(a.name)").font(.headline)
+                            Spacer()
+                            Menu {
+                                Button(role: .destructive) {
+                                    vm.accounts.removeAll { $0.id == a.id }; vm.save()
+                                } label: { Label("删除账户", systemImage: "trash") }
+                            } label: {
+                                Text("管理").font(.subheadline)
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .overlay(Capsule().strokeBorder(t.border))
+                            }.foregroundStyle(.primary)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(moneyText(v).replacingOccurrences(of: "元", ""))
+                                .font(.system(size: 34, weight: .bold))
+                            Text("元").foregroundStyle(t.dim)
+                        }
+                        Text("\(p >= 0 ? "赚了" : "亏了") \(moneyText(abs(p)))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
+                            .font(.headline).foregroundStyle(p >= 0 ? t.up : t.down)
+                        Text("本金 \(moneyText(a.principal)) · 现金 \(moneyText(a.cash)) · 持仓市值 \(moneyText(v - a.cash))")
+                            .font(.subheadline).foregroundStyle(t.dim)
+                        if a.positions.isEmpty {
+                            Text("当前空仓，等策略信号").font(.subheadline).foregroundStyle(t.dim)
+                        } else {
+                            ForEach(a.positions) { pos in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(pos.name)
+                                        Text("\(pos.shares)股 · 成本 \(String(format: "%.3f", pos.cost))")
+                                            .font(.caption).foregroundStyle(t.dim)
+                                    }
+                                    Spacer()
+                                    if let q = vm.quotes[pos.code] {
+                                        Text(pctText((q.price / pos.cost - 1) * 100))
+                                            .font(.body.bold())
+                                            .foregroundStyle(q.price >= pos.cost ? t.up : t.down)
+                                    }
                                 }
                             }
                         }
-                        if a.positions.isEmpty { Text("空仓").foregroundStyle(.secondary) }
                         Button("买卖（纸上交易）") { tradeStock = vm.watchlist.first }
-                    } header: { Text(a.name) }
-                }
-                Section {
-                    Button("＋ 新建模拟账户（10万）") {
-                        vm.accounts.append(PaperAccount(
-                            name: "模拟账户\(vm.accounts.count + 1)", cash: 100_000, principal: 100_000))
-                        vm.save()
+                            .font(.body.bold()).foregroundStyle(t.accent)
+                            .frame(maxWidth: .infinity).padding(.vertical, 12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.accent.opacity(0.6)))
                     }
-                    Disclaimer()
+                }
+                Button(showNew ? "收起" : "＋ 新建模拟账户") { showNew.toggle() }
+                    .font(.headline).foregroundStyle(t.onAccent)
+                    .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(t.accent).clipShape(RoundedRectangle(cornerRadius: 14))
+                if showNew {
+                    SpaceCard {
+                        Text("新建一个 10 万虚拟资金的模拟账户，和现有账户各算各的。")
+                            .foregroundStyle(t.dim)
+                        Button("确认新建（10万）") {
+                            vm.accounts.append(PaperAccount(
+                                name: "模拟账户\(vm.accounts.count + 1)", cash: 100_000, principal: 100_000))
+                            vm.save(); showNew = false
+                        }.font(.body.bold()).foregroundStyle(t.accent)
+                    }
                 }
             }
-            .themeBackground()
             .navigationTitle("模拟账户")
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable { await vm.refresh() }
             .sheet(item: $tradeStock) { _ in TradeSheet() }
         }
@@ -524,47 +865,94 @@ struct TradeSheet: View {
     }
 }
 
-struct NewsView: View {
+// MARK: 更多 / 消息面
+
+struct MoreView: View {
     @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
     var body: some View {
+        let t = AppTheme.current(raw)
+        let unread = vm.reminders.filter { !$0.read }.count
         NavigationStack {
-            List {
-                Section("更多") {
-                    NavigationLink("换颜色主题") { ThemePickerView() }
-                    NavigationLink("资金面与情绪") { MoodView() }
-                    NavigationLink("板块轮动") { BoardsView() }
-                    NavigationLink("龙虎榜") { BillboardView() }
-                    NavigationLink("重要日历") { CalendarView() }
-                    NavigationLink("提醒中心") { RemindersView() }
+            PageScroll {
+                SpaceCard {
+                    CardTitle(title: "更多", sub: "不常用的功能和设置都在这里")
+                    moreRow("消息面", "国际 · 资金 · 板块 · 公告 · 日历") { NewsView() }
+                    moreRow("提醒中心", unread > 0 ? "\(unread) 条未读" : "信号 · 调仓记录") { RemindersView() }
+                    moreRow("重要日历", "数据 · 议息 · 解禁") { CalendarView() }
+                    moreRow("换颜色主题", "当前：\(raw)") { ThemePickerView() }
                 }
-                Section("国际市场（只翻译，不预测）") {
-                    if vm.indices.isEmpty { Text("下拉刷新").foregroundStyle(.secondary) }
-                    ForEach(vm.indices) { q in
-                        HStack {
-                            Text(q.name); Spacer()
-                            Text(String(format: "%.2f", q.price))
-                            Text(pctText(q.changePct))
-                                .foregroundStyle(q.changePct >= 0 ? .red : .green)
-                                .frame(width: 80, alignment: .trailing)
-                        }
-                    }
+                SpaceCard {
+                    Text("界面设置").font(.headline)
+                    Text("简洁模式就是现在这样：首页只留结论，功能收进按键和页签。颜色在上面「换颜色主题」里换，涨跌红绿不变。")
+                        .font(.subheadline).foregroundStyle(t.dim)
                 }
-                Section("财经快讯") {
-                    if vm.news.isEmpty { Text("暂无快讯或拉取失败，下拉重试").foregroundStyle(.secondary) }
-                    ForEach(vm.news) { n in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(n.title)
-                            if !n.time.isEmpty {
-                                Text(n.time).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                Section { Disclaimer() }
             }
-            .themeBackground()
-            .navigationTitle("消息面")
+            .navigationTitle("更多")
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable { await vm.refresh() }
         }
+    }
+    private func moreRow<Dest: View>(_ title: String, _ sub: String,
+                                     @ViewBuilder dest: () -> Dest) -> some View {
+        let t = AppTheme.current(raw)
+        return NavigationLink { dest() } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold))
+                    Text(sub).font(.caption).foregroundStyle(t.dim)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(t.dim)
+            }
+            .padding(14).background(t.surface2)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain)
+    }
+}
+
+struct NewsView: View {
+    @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    var body: some View {
+        let t = AppTheme.current(raw)
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "消息面", sub: "只翻译，不预测")
+                NavigationLink("资金面与情绪 ›") { MoodView() }.foregroundStyle(t.accent)
+                NavigationLink("板块轮动 ›") { BoardsView() }.foregroundStyle(t.accent)
+                NavigationLink("龙虎榜 ›") { BillboardView() }.foregroundStyle(t.accent)
+                NavigationLink("重要日历 ›") { CalendarView() }.foregroundStyle(t.accent)
+                NavigationLink("提醒中心 ›") { RemindersView() }.foregroundStyle(t.accent)
+            }
+            SpaceCard {
+                CardTitle(title: "国际市场")
+                if vm.indices.isEmpty { Text("下拉刷新").foregroundStyle(t.dim) }
+                ForEach(vm.indices) { q in
+                    HStack {
+                        Text(q.name); Spacer()
+                        Text(String(format: "%.2f", q.price)).font(.body.bold())
+                        Text(pctText(q.changePct)).font(.body.bold())
+                            .foregroundStyle(q.changePct >= 0 ? t.up : t.down)
+                            .frame(width: 84, alignment: .trailing)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            SpaceCard {
+                CardTitle(title: "财经快讯")
+                if vm.news.isEmpty { Text("暂无快讯或拉取失败，下拉重试").foregroundStyle(t.dim) }
+                ForEach(vm.news) { n in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(n.title)
+                        if !n.time.isEmpty { Text(n.time).font(.caption).foregroundStyle(t.dim) }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .navigationTitle("消息面")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await vm.refresh() }
     }
 }
