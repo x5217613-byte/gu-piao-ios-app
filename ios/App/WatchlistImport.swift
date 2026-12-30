@@ -1,0 +1,308 @@
+import SwiftUI
+import PhotosUI
+import Vision
+import UIKit
+
+// MARK: - 自选截图导入：选截图 -> 本机 OCR 识别代码/名称 -> 勾选确认 -> 导入自选
+// OCR 在手机本地跑（Vision），图片不上传；只有名称没代码时，用东财公开搜索接口反查代码。
+
+struct ImportCandidate: Identifiable {
+var code: String
+var name: String
+var selected: Bool = true
+var already: Bool = false // 已在自选里
+var id: String { code}
+}
+
+enum WatchlistOCR {
+/// 识别一张图里的全部文字行（按从上到下、从左到右排）
+static func recognize(_ image: UIImage) async -> [String] {
+guard let cg = image.cgImage else { return []}
+let orientation = CGImagePropertyOrientation(image.imageOrientation)
+return await Task.detached(priority:.userInitiated) {
+let request = VNRecognizeTextRequest()
+request.recognitionLevel =.accurate
+request.recognitionLanguages = ["zh-Hans", "en-US"]
+request.usesLanguageCorrection = false // 纠错会改代码和股名，关掉
+let handler = VNImageRequestHandler(cgImage: cg, orientation: orientation, options: [:])
+do { try handler.perform([request])} catch { return []}
+let obs = (request.results?? []).sorted {
+if abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.012 {
+return $0.boundingBox.midY > $1.boundingBox.midY
+}
+return $0.boundingBox.minX < $1.boundingBox.minX
+}
+return obs.compactMap { $0.topCandidates(1).first?.string}
+}.value
+}
+
+// A股/ETF/北交所常见代码前缀，挡掉日期、金额等误认的6位数字
+private static let validPrefixes: Set<String> = [
+"60", "68", // 沪市主板/科创板
+"00", "30", // 深市主板/创业板
+"51", "52", "53", "56", "58", // 沪市ETF/LOF
+"15", "16", "18", // 深市ETF/LOF
+"43", "83", "87", "92" // 北交所
+]
+
+static func isValidCode(_ code: String) -> Bool {
+code.count == 6 && code.allSatisfy(\.isNumber)
+&& validPrefixes.contains(String(code.prefix(2)))
+}
+
+private static let stopwords: Set<String> = [
+"自选", "自选股", "全部自选", "我的自选", "全部", "名称", "代码", "现价", "最新价",
+"涨跌幅", "涨跌", "今开", "最高", "最低", "昨收", "开盘", "收盘", "成交量", "成交额",
+"市值", "总市值", "流通市值", "市盈率", "换手率", "持仓", "持仓股", "成本", "成本价",
+"盈亏", "浮动盈亏", "股票", "基金", "指数", "行情", "搜索", "添加", "编辑", "删除",
+"排序", "分组", "默认", "沪深", "港股", "美股", "北证", "上证指数", "深证成指",
+"创业板指", "科创板", "涨幅榜", "跌幅榜", "涨停", "跌停", "买入", "卖出", "委托",
+"成交", "资产", "总资产", "可用", "冻结", "参考市值", "市价", "限价", "今日", "昨日",
+"涨幅", "跌幅", "量比", "振幅", "主力", "净流入", "板块", "概念", "行业", "龙虎榜",
+"公告", "资讯", "研报", "财务", "简况", "分时", "日线", "周线", "月线", "分钟"
+]
+
+/// 全角数字转半角、去掉数字中间的空格（600 519 -> 600519）
+private static func normalize(_ s: String) -> String {
+var out = ""
+for ch in s {
+if let v = ch.unicodeScalars.first, v.value >= 0xFF10, v.value <= 0xFF19 {
+out.append(Character(UnicodeScalar(v.value - 0xFF10 + 0x30)!))
+} else {
+out.append(ch)
+}
+}
+// 去掉两个数字之间的空格
+var result = ""
+let chars = Array(out)
+for i in chars.indices {
+if chars[i] == " ", i > 0, i + 1 < chars.count,
+chars[i - 1].isNumber, chars[i + 1].isNumber { continue}
+result.append(chars[i])
+}
+return result
+}
+
+/// 从一行文字里挑出像股名的片段（中文为主，可带 ETF/A/B 等后缀）
+private static func nameIn(_ line: String) -> String? {
+var s = normalize(line)
+// 去掉代码、价格、百分比等数字串
+s = s.replacingOccurrences(of: #"[0-9][0-9,\.]*%?"#, with: " ", options:.regularExpression)
+s = s.replacingOccurrences(of: #"[+\-—_·•:：/\\|()（）\[\]<>《》]"#, with: " ", options:.regularExpression)
+let parts = s.split(separator: " ").map(String.init)
+for p in parts {
+let cleaned = p.trimmingCharacters(in:.whitespaces)
+guard cleaned.count >= 2, cleaned.count <= 12 else { continue}
+guard!stopwords.contains(cleaned) else { continue}
+// 至少两个汉字，或 ETF 这类纯字母基金名不单独认（容易误认）
+let han = cleaned.filter { $0.unicodeScalars.first.map { $0.value >= 0x4E00 && $0.value <= 0x9FFF}?? false}.count
+if han >= 2 { return cleaned}
+}
+return nil
+}
+
+/// 解析 OCR 文字行：先认代码（同行或邻行配名称），剩下的纯名称行交给搜索接口反查
+static func parse(lines: [String], existing: Set<String>)
+-> (found: [ImportCandidate], nameOnly: [String]) {
+let norm = lines.map(normalize)
+var found: [ImportCandidate] = []
+var seen = Set<String>()
+var usedNameLines = Set<Int>()
+let regex = try! NSRegularExpression(pattern: #"(?<!\d)(\d{6})(?!\d)"#)
+
+for (i, line) in norm.enumerated() {
+let ns = line as NSString
+for m in regex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+let code = ns.substring(with: m.range(at: 1))
+guard isValidCode(code),!seen.contains(code) else { continue}
+seen.insert(code)
+var name = nameIn(line)
+if name == nil {
+// 名称常在代码的上一行或下一行
+for j in [i - 1, i + 1] where norm.indices.contains(j) {
+if let n = nameIn(norm[j]),!norm[j].contains(where: \.isNumber) || norm[j].count <= 12 {
+name = n; usedNameLines.insert(j); break
+}
+}
+}
+let already = existing.contains(code)
+found.append(ImportCandidate(code: code,
+name: name?? StockRef.infer(code: code).name,
+selected:!already, already: already))
+}
+}
+
+// 没有代码、只有名称的行（同花顺等自选截图常这样）
+var nameOnly: [String] = []
+let pairedNames = Set(found.map(\.name))
+for (i, line) in norm.enumerated() where!usedNameLines.contains(i) {
+guard!line.contains("%") else { continue}
+// 整行基本就是一个名称（可带少量数字后缀如 ETF 代码位已处理）
+let trimmed = line.trimmingCharacters(in:.whitespaces)
+guard trimmed.count >= 2, trimmed.count <= 12 else { continue}
+guard let n = nameIn(trimmed), n == trimmed.replacingOccurrences(of: " ", with: "") else { continue}
+guard!pairedNames.contains(n),!nameOnly.contains(n) else { continue}
+nameOnly.append(n)
+if nameOnly.count >= 30 { break}
+}
+return (found, nameOnly)
+}
+}
+
+// MARK: - 导入界面
+
+struct WatchlistImportView: View {
+@EnvironmentObject var vm: AppViewModel
+@Environment(\.dismiss) private var dismiss
+@AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+@State private var pickerItems: [PhotosPickerItem] = []
+@State private var images: [UIImage] = []
+@State private var candidates: [ImportCandidate] = []
+@State private var busy = false
+@State private var message = ""
+
+private var selectedCount: Int { candidates.filter { $0.selected &&!$0.already}.count}
+
+var body: some View {
+let t = AppTheme.current(raw)
+NavigationStack {
+PageScroll {
+SpaceCard {
+CardTitle(title: "截图导入自选", sub: "选自选/持仓截图，自动识别")
+PhotosPicker(selection: $pickerItems, maxSelectionCount: 5, matching:.images) {
+HStack(spacing: 8) {
+Image(systemName: "photo.on.rectangle")
+Text(images.isEmpty? "选截图（最多5张）": "重新选截图").font(.body.bold())
+Spacer()
+Image(systemName: "chevron.right").foregroundStyle(t.dim)
+}
+.padding(14).background(t.surface2)
+.clipShape(RoundedRectangle(cornerRadius: 12))
+.overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.border))
+}
+.foregroundStyle(.primary)
+Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。识别在手机本地完成，图片不上传。")
+.font(.footnote).foregroundStyle(t.dim)
+if busy {
+HStack(spacing: 10) {
+ProgressView()
+Text("识别中…").foregroundStyle(t.dim)
+}
+}
+if!images.isEmpty {
+ScrollView(.horizontal, showsIndicators: false) {
+HStack(spacing: 8) {
+ForEach(Array(images.enumerated()), id: \.offset) { _, img in
+Image(uiImage: img).resizable().scaledToFill()
+.frame(width: 72, height: 96)
+.clipShape(RoundedRectangle(cornerRadius: 10))
+}
+}
+}
+}
+if!message.isEmpty {
+Text(message).font(.subheadline).foregroundStyle(t.dim)
+}
+}
+
+if!candidates.isEmpty {
+SpaceCard {
+CardTitle(title: "识别到 \(candidates.count) 只", sub: "勾选要导入的")
+ForEach($candidates) { $cand in
+Toggle(isOn: $cand.selected) {
+HStack(spacing: 8) {
+VStack(alignment:.leading, spacing: 2) {
+Text(cand.name).font(.body.bold())
+Text(cand.code).font(.caption).foregroundStyle(t.dim)
+}
+Spacer()
+if cand.already {
+Text("已在自选").font(.caption).foregroundStyle(t.dim)
+.padding(.horizontal, 8).padding(.vertical, 3)
+.overlay(Capsule().strokeBorder(t.border))
+}
+}
+}
+.disabled(cand.already)
+.padding(12).background(t.surface2)
+.clipShape(RoundedRectangle(cornerRadius: 12))
+}
+Button {
+importSelected()
+} label: {
+Text(selectedCount > 0? "导入选中的 \(selectedCount) 只": "没有可导入的")
+.font(.body.bold()).foregroundStyle(t.onAccent)
+.frame(maxWidth:.infinity).padding(.vertical, 13)
+.background(selectedCount > 0? t.accent: t.dim.opacity(0.4))
+.clipShape(RoundedRectangle(cornerRadius: 12))
+}
+.disabled(selectedCount == 0)
+}
+}
+}
+.navigationTitle("截图导入")
+.navigationBarTitleDisplayMode(.inline)
+.toolbar {
+ToolbarItem(placement:.cancellationAction) {
+Button("关闭") { dismiss()}
+}
+}
+.onChange(of: pickerItems) { items in
+guard!items.isEmpty else { return}
+Task { await load(items)}
+}
+}
+}
+
+private func load(_ items: [PhotosPickerItem]) async {
+busy = true; message = ""; candidates = []; images = []
+var lines: [String] = []
+for item in items {
+if let data = try? await item.loadTransferable(type: Data.self),
+let img = UIImage(data: data) {
+images.append(img)
+lines += await WatchlistOCR.recognize(img)
+}
+}
+let existing = Set(vm.watchlist.map(\.code))
+let parsed = WatchlistOCR.parse(lines: lines, existing: existing)
+var out = parsed.found
+// 只有名称的，逐个用搜索接口反查代码；查不到的跳过并计数
+var unresolved = 0
+for name in parsed.nameOnly {
+if let ref = await QuoteService.searchStock(name) {
+guard!out.contains(where: { $0.code == ref.code}) else { continue}
+let already = existing.contains(ref.code)
+out.append(ImportCandidate(code: ref.code, name: ref.name,
+selected:!already, already: already))
+} else {
+unresolved += 1
+}
+}
+candidates = out
+busy = false
+if out.isEmpty {
+message = "没识别到股票。换一张包含股票代码或名称的自选列表截图再试，图别太糊。"
+} else if unresolved > 0 {
+message = "有 \(unresolved) 个名称没查到对应代码，已跳过；其余勾选后点导入。"
+} else {
+message = "核对一下，没认错就点导入。"
+}
+}
+
+private func importSelected() {
+let existing = Set(vm.watchlist.map(\.code))
+let toAdd = candidates.filter { $0.selected &&!$0.already &&!existing.contains($0.code)}
+guard!toAdd.isEmpty else { return}
+vm.watchlist += toAdd.map { StockRef(code: $0.code, name: $0.name)}
+vm.save()
+let added = Set(toAdd.map(\.code))
+candidates = candidates.map { c in
+var c = c
+if added.contains(c.code) { c.already = true; c.selected = false}
+return c
+}
+message = "已导入 \(toAdd.count) 只到自选，正在刷新行情。"
+Task { await vm.refresh()}
+}
+}

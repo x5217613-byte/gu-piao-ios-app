@@ -607,6 +607,7 @@ struct WatchlistView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
     @State private var newCode = ""
+    @State private var showImport = false
     var body: some View {
         let t = AppTheme.current(raw)
         NavigationStack {
@@ -630,6 +631,19 @@ struct WatchlistView: View {
                     .padding(10).background(t.surface2)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(t.border))
+                    Button { showImport = true } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "photo.on.rectangle")
+                            Text("截图导入自选").font(.body.bold())
+                            Text("选自选截图，自动识别").font(.footnote).foregroundStyle(t.dim)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(t.dim)
+                        }
+                        .padding(14).background(t.surface2)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.border))
+                    }
+                    .foregroundStyle(.primary)
                 }
                 SpaceCard {
                     CardTitle(title: "我的自选", sub: "点开看详情 · 长按删除")
@@ -652,6 +666,9 @@ struct WatchlistView: View {
             .navigationTitle("自选")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await vm.refresh() }
+            .sheet(isPresented: $showImport) {
+                WatchlistImportView().environmentObject(vm)
+            }
         }
     }
 }

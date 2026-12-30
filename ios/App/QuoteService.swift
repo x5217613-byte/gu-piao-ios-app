@@ -206,6 +206,23 @@ extension QuoteService {
         return out
     }
 
+    /// 按名称搜股票（东财公开搜索接口）：截图只有名称时反查代码。查不到返回 nil。
+    static func searchStock(_ keyword: String) async -> StockRef? {
+        let kw = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        let u = "https://searchapi.eastmoney.com/api/suggest/get?input=\(kw)&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=8"
+        guard let root = await json(u),
+              let table = root["QuotationCodeTable"] as? [String: Any],
+              let rows = table["Data"] as? [[String: Any]] else { return nil }
+        let valid = rows.compactMap { r -> StockRef? in
+            guard let code = r["Code"] as? String, WatchlistOCR.isValidCode(code),
+                  let name = r["Name"] as? String, !name.isEmpty else { return nil }
+            return StockRef(code: code, name: name)
+        }
+        // 名称完全一致的优先，其次名称包含关键词的第一个
+        return valid.first { $0.name == keyword }
+            ?? valid.first { $0.name.contains(keyword) || keyword.contains($0.name) }
+    }
+
     /// 重要日历：按惯例窗口生成（标预计），不编造具体数值
     static func macroCalendar() -> [CalendarItem] {
         var items: [CalendarItem] = []
