@@ -21,12 +21,12 @@ guard let cg = image.cgImage else { return []}
 let orientation = CGImagePropertyOrientation(image.imageOrientation)
 return await Task.detached(priority:.userInitiated) {
 let request = VNRecognizeTextRequest()
-request.recognitionLevel =.accurate
+request.recognitionLevel = .accurate
 request.recognitionLanguages = ["zh-Hans", "en-US"]
 request.usesLanguageCorrection = false // 纠错会改代码和股名，关掉
 let handler = VNImageRequestHandler(cgImage: cg, orientation: orientation, options: [:])
 do { try handler.perform([request])} catch { return []}
-let obs = (request.results?? []).sorted {
+let obs = (request.results ?? []).sorted {
 if abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.012 {
 return $0.boundingBox.midY > $1.boundingBox.midY
 }
@@ -95,7 +95,7 @@ let cleaned = p.trimmingCharacters(in:.whitespaces)
 guard cleaned.count >= 2, cleaned.count <= 12 else { continue}
 guard !stopwords.contains(cleaned) else { continue}
 // 至少两个汉字，或 ETF 这类纯字母基金名不单独认（容易误认）
-let han = cleaned.filter { $0.unicodeScalars.first.map { $0.value >= 0x4E00 && $0.value <= 0x9FFF}?? false}.count
+let han = cleaned.filter { $0.unicodeScalars.first.map { $0.value >= 0x4E00 && $0.value <= 0x9FFF} ?? false}.count
 if han >= 2 { return cleaned}
 }
 return nil
@@ -127,7 +127,7 @@ name = n; usedNameLines.insert(j); break
 }
 let already = existing.contains(code)
 found.append(ImportCandidate(code: code,
-name: name?? StockRef.infer(code: code).name,
+name: name ?? StockRef.infer(code: code).name,
 selected: !already, already: already))
 }
 }
