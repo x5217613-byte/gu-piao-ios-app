@@ -767,7 +767,7 @@ struct PaperView: View {
                             }.foregroundStyle(.primary)
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(moneyText(v).replacingOccurrences(of: "元", ""))
+                            Text(moneyText(v).replacingOccurrences(of: "元", with: ""))
                                 .font(.system(size: 34, weight: .bold))
                             Text("元").foregroundStyle(t.dim)
                         }
