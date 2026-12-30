@@ -9,6 +9,102 @@ struct GuPiaoApp: App {
     }
 }
 
+/// 换颜色主题：选择存本地，下次打开还是这个颜色
+enum AppTheme: String, CaseIterable, Identifiable {
+    case navy = "深蓝金"
+    case light = "清爽白"
+    case emerald = "翡翠绿"
+    case obsidian = "曜石黑"
+    case purple = "紫夜"
+    case crimson = "中国红"
+    var id: String { rawValue }
+    var accent: Color {
+        switch self {
+        case .navy: return Color(red: 1.0, green: 0.62, blue: 0.10)
+        case .light: return Color(red: 0.05, green: 0.45, blue: 0.95)
+        case .emerald: return Color(red: 0.10, green: 0.85, blue: 0.60)
+        case .obsidian: return Color(red: 0.95, green: 0.75, blue: 0.30)
+        case .purple: return Color(red: 0.72, green: 0.50, blue: 1.00)
+        case .crimson: return Color(red: 0.98, green: 0.35, blue: 0.28)
+        }
+    }
+    var backgroundTop: Color {
+        switch self {
+        case .navy: return Color(red: 0.04, green: 0.11, blue: 0.22)
+        case .light: return Color(red: 0.94, green: 0.97, blue: 1.00)
+        case .emerald: return Color(red: 0.02, green: 0.16, blue: 0.13)
+        case .obsidian: return Color(red: 0.09, green: 0.09, blue: 0.10)
+        case .purple: return Color(red: 0.16, green: 0.08, blue: 0.30)
+        case .crimson: return Color(red: 0.23, green: 0.04, blue: 0.05)
+        }
+    }
+    var backgroundBottom: Color {
+        switch self {
+        case .navy: return Color(red: 0.02, green: 0.05, blue: 0.12)
+        case .light: return Color(red: 0.87, green: 0.92, blue: 0.99)
+        case .emerald: return Color(red: 0.01, green: 0.07, blue: 0.06)
+        case .obsidian: return Color(red: 0.00, green: 0.00, blue: 0.00)
+        case .purple: return Color(red: 0.07, green: 0.03, blue: 0.16)
+        case .crimson: return Color(red: 0.10, green: 0.02, blue: 0.03)
+        }
+    }
+    var scheme: ColorScheme { self == .light ? .light : .dark }
+    static func current(_ raw: String) -> AppTheme { AppTheme(rawValue: raw) ?? .navy }
+}
+
+struct ThemeBackground: ViewModifier {
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    func body(content: Content) -> some View {
+        let theme = AppTheme.current(raw)
+        return content
+            .scrollContentBackground(.hidden)
+            .background(
+                LinearGradient(colors: [theme.backgroundTop, theme.backgroundBottom],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea())
+    }
+}
+
+extension View {
+    func themeBackground() -> some View { modifier(ThemeBackground()) }
+}
+
+struct ThemePickerView: View {
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    var body: some View {
+        List {
+            Section("选一个颜色，马上生效") {
+                ForEach(AppTheme.allCases) { theme in
+                    Button {
+                        raw = theme.rawValue
+                    } label: {
+                        HStack(spacing: 12) {
+                            Circle()
+                                .fill(LinearGradient(colors: [theme.backgroundTop, theme.accent],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 34, height: 34)
+                                .overlay(Circle().strokeBorder(Color.secondary.opacity(0.35)))
+                            Text(theme.rawValue).foregroundStyle(.primary)
+                            Spacer()
+                            if raw == theme.rawValue {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(theme.accent)
+                            }
+                        }
+                    }
+                }
+            }
+            Section {
+                Text("涨跌还是红涨绿跌，不跟主题变。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .themeBackground()
+        .themeBackground()
+        .navigationTitle("换颜色")
+    }
+}
+
 @MainActor
 final class AppViewModel: ObservableObject {
     @Published var watchlist: [StockRef] = Store.load("watchlist", [
@@ -130,7 +226,9 @@ final class AppViewModel: ObservableObject {
 }
 
 struct ContentView: View {
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
     var body: some View {
+        let theme = AppTheme.current(raw)
         TabView {
             HomeView().tabItem { Label("首页", systemImage: "house") }
             WatchlistView().tabItem { Label("自选", systemImage: "star") }
@@ -138,6 +236,8 @@ struct ContentView: View {
             PaperView().tabItem { Label("模拟", systemImage: "person.crop.circle") }
             NewsView().tabItem { Label("消息面", systemImage: "newspaper") }
         }
+        .tint(theme.accent)
+        .preferredColorScheme(theme.scheme)
     }
 }
 
@@ -153,6 +253,7 @@ struct Disclaimer: View {
 
 struct HomeView: View {
     @EnvironmentObject var vm: AppViewModel
+    @State private var showTheme = false
     var body: some View {
         NavigationStack {
             List {
@@ -194,7 +295,17 @@ struct HomeView: View {
                 }
                 Section { Disclaimer() }
             }
+            .themeBackground()
             .navigationTitle("股票量化")
+            .toolbar {
+                Button { showTheme = true } label: {
+                    Image(systemName: "paintpalette")
+                }
+                .accessibilityLabel("换颜色")
+            }
+            .sheet(isPresented: $showTheme) {
+                NavigationStack { ThemePickerView() }
+            }
             .refreshable { await vm.refresh() }
             .task {
                 await vm.refresh()
@@ -255,6 +366,7 @@ struct WatchlistView: View {
                 }
                 Section { Disclaimer() }
             }
+            .themeBackground()
             .navigationTitle("自选")
             .refreshable { await vm.refresh() }
         }
@@ -263,6 +375,7 @@ struct WatchlistView: View {
 
 struct BacktestView: View {
     @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
     @State private var stock: StockRef = .infer(code: "510300")
     @State private var strategy: Strategy = .dualMA
     @State private var result: BacktestResult? = nil
@@ -301,11 +414,13 @@ struct BacktestView: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Chart(Array(r.equity.enumerated()), id: \.offset) { i, v in
                             LineMark(x: .value("天", i), y: .value("净值", v))
+                                .foregroundStyle(AppTheme.current(raw).accent)
                         }.frame(height: 160)
                     }
                 }
                 Section { Disclaimer() }
             }
+            .themeBackground()
             .navigationTitle("回测")
         }
     }
@@ -360,6 +475,7 @@ struct PaperView: View {
                     Disclaimer()
                 }
             }
+            .themeBackground()
             .navigationTitle("模拟账户")
             .refreshable { await vm.refresh() }
             .sheet(item: $tradeStock) { _ in TradeSheet() }
@@ -397,6 +513,7 @@ struct TradeSheet: View {
                 }
                 if !msg.isEmpty { Text(msg) }
             }
+            .themeBackground()
             .navigationTitle("模拟买卖")
             .toolbar { Button("关闭") { dismiss() } }
         }
@@ -413,6 +530,7 @@ struct NewsView: View {
         NavigationStack {
             List {
                 Section("更多") {
+                    NavigationLink("换颜色主题") { ThemePickerView() }
                     NavigationLink("资金面与情绪") { MoodView() }
                     NavigationLink("板块轮动") { BoardsView() }
                     NavigationLink("龙虎榜") { BillboardView() }
@@ -444,6 +562,7 @@ struct NewsView: View {
                 }
                 Section { Disclaimer() }
             }
+            .themeBackground()
             .navigationTitle("消息面")
             .refreshable { await vm.refresh() }
         }

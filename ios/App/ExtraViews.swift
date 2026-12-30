@@ -35,6 +35,7 @@ struct StockDetailView: View {
             }
             Section { Disclaimer() }
         }
+        .themeBackground()
         .navigationTitle(stock.name)
         .task { await load() }
         .refreshable { await load() }
@@ -99,6 +100,7 @@ struct MoodView: View {
             }
             Section { Disclaimer() }
         }
+        .themeBackground()
         .navigationTitle("资金面与情绪")
         .refreshable { await vm.refresh() }
     }
@@ -120,6 +122,7 @@ struct BoardsView: View {
                 Disclaimer()
             }
         }
+        .themeBackground()
         .navigationTitle("板块轮动")
         .refreshable { await vm.refresh() }
     }
@@ -162,6 +165,7 @@ struct BillboardView: View {
                 Disclaimer()
             }
         }
+        .themeBackground()
         .navigationTitle("龙虎榜")
         .refreshable { await vm.refresh() }
     }
@@ -184,6 +188,7 @@ struct CalendarView: View {
             }
             Section { Disclaimer() }
         }
+        .themeBackground()
         .navigationTitle("重要日历")
         .refreshable { await vm.refresh() }
     }
@@ -210,6 +215,7 @@ struct RemindersView: View {
             }
             Section { Disclaimer() }
         }
+        .themeBackground()
         .navigationTitle("提醒中心")
     }
 }
