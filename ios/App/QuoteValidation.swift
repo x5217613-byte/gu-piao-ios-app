@@ -194,7 +194,7 @@ enum QuoteValidation {
         if tOK && sOK, let t = tencent, let s = sina {
             return !pricesAgree(t.price, s.price) || !pricesAgree(t.prevClose ?? 0, s.prevClose ?? 0)
         }
-        return !tOK || !sOK
+        return !tOK && !sOK
     }
 
     /// 合并双源（+可选东财诊断）为一条展示行情。先按展示口径（≤15分钟）
