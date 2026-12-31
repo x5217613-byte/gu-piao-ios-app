@@ -185,6 +185,7 @@ struct AccountSafetyReviewView: View {
             Text(vm.accountSafety[accountID]?.pauseReason ?? "无已记录暂停原因")
             Text("绩效待建立基线；持仓校准前后区间不可直接比较，不将估值变化视为策略收益。")
             NavigationLink("导入记账持仓校准") { AccountAdjustmentView(accountID: accountID) }
+            NavigationLink("查看报告") { AccountRiskReportView(accountID: accountID) }
             Button("恢复后的新手动决策（重新建立基线）") { _ = vm.resumeReviewedAccount(accountID) }
             Button("确认市场币种（不解除数据异常）") { _ = vm.confirmAccount(accountID, market: market) }
             if let error = vm.ledgerError { Text(error) }

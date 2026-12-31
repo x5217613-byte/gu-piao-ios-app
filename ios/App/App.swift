@@ -1622,6 +1622,7 @@ struct BacktestView: View {
                         CardTitle(title: "3 看结果",
                                   sub: r.startDate.isEmpty ? "近3年 · 前复权" : "\(r.startDate) 至 \(r.endDate) · \(r.bars)个交易日")
                         Text(r.conclusion).font(.system(size: 17, weight: .semibold)).lineSpacing(3)
+                        NavigationLink("查看报告") { BacktestReportView(result: r, stock: stock, strategy: strategy) }
                         Text(r.holding ? "最新信号：持有" : "最新信号：空仓等待").font(.headline)
                         metric("累计收益（扣费后）", pctText(r.totalReturnPct), r.totalReturnPct >= 0 ? t.up : t.down)
                         metric("同期一直拿着", pctText(r.benchmarkPct), nil)
@@ -1781,6 +1782,7 @@ struct PaperView: View {
                             VStack(alignment: .leading) {
                                 Text("#\(i + 1) \(a.name)").font(UIStyle.sectionFont)
                                 NavigationLink("账户币种与安全状态") { AccountSafetyReviewView(accountID: a.id) }
+                                NavigationLink("查看报告") { AccountRiskReportView(accountID: a.id) }
                             }
                                 .fixedSize(horizontal: false, vertical: true)
                                 .layoutPriority(1)

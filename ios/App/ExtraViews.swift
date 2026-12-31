@@ -122,6 +122,9 @@ struct StockDetailView: View {
             }.pickerStyle(.segmented)
 
             if detailTab == 0 {
+            Button("查看报告") {}.disabled(true)
+            Text("独立个股研究报告尚未建立；下方仅展示已有数据和规则依据。")
+                .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
             SpaceCard {
                 CardTitle(title: "个股体检", sub: "五维，只翻译不预测 · 日K/估值东财专题（延迟）")
                 if loading && health == nil { Text("体检中…").foregroundStyle(.secondary) }

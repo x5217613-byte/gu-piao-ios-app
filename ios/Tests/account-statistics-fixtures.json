@@ -1,0 +1,6 @@
+[
+  {"id":"cash-denominator","cash":40000,"shares":[6000],"prices":[10],"references":[9],"equity":100000,"coverage":100,"weight":60,"drop5Pct":3},
+  {"id":"unknown-price","cash":40000,"shares":[100,100],"prices":[10,null],"references":[9,12],"equity":null,"coverage":50,"weight":null,"drop5Pct":null},
+  {"id":"cash-only","cash":40000,"shares":[],"prices":[],"references":[],"equity":40000,"coverage":100,"weight":0,"drop5Pct":0},
+  {"id":"zero-assets","cash":0,"shares":[],"prices":[],"references":[],"equity":0,"coverage":100,"weight":null,"drop5Pct":null}
+]
