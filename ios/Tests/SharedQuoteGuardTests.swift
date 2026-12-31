@@ -24,7 +24,7 @@ final class SharedQuoteGuardTests: XCTestCase {
         vm.evaluatePriceAlerts(now: expired)
         XCTAssertEqual(vm.priceAlerts[0].triggerCount, 0)
         XCTAssertTrue(vm.priceAlerts[0].armed)
-        XCTAssertTrue(vm.priceAlerts[0].stateNote.contains("暂停"))
+        XCTAssertTrue(vm.priceAlerts[0].stateNote?.contains("暂停") ?? false)
         XCTAssertTrue(QuoteValidation.canTrigger(q, now: time.addingTimeInterval(180)))
         XCTAssertNil(QuoteValidation.currentPrice(q, now: time.addingTimeInterval(901)))
         var cache = q; cache.fromCache = true
