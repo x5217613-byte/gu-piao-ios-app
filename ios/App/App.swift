@@ -360,7 +360,7 @@ final class AppViewModel: ObservableObject {
                 let text = PriceAlertEngine.reminderText(alert: alert, price: q.price)
                 let key = "price-alert:\(alert.id.uuidString):\(alert.triggerCount)"
                 let date = QuoteService.beijingDayString(format: "yyyy-MM-dd")
-                if ReminderDedup.shouldAdd(existing: nextNotes, text: text, date: date, dedupKey: key) {
+                if ledger?.state.reminderDedupKeys.contains(key) != true && ReminderDedup.shouldAdd(existing: nextNotes, text: text, date: date, dedupKey: key) {
                     nextNotes.insert(ReminderItem(text: text, date: date, dedupKey: key), at: 0)
                 }
             }

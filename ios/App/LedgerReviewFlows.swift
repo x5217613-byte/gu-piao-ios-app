@@ -118,6 +118,16 @@ extension AppViewModel {
         incoming.audit = current.audit + incoming.audit + ["备份恢复预览：\(mode)"]
         incoming.processedRequestIDs.formUnion(current.processedRequestIDs)
         incoming.reminderDedupKeys.formUnion(current.reminderDedupKeys)
+        for i in incoming.priceAlerts.indices {
+            var alert = incoming.priceAlerts[i]
+            if let old = current.priceAlerts.first(where: { $0.id == alert.id }) {
+                alert.triggerCount = max(alert.triggerCount, old.triggerCount)
+                alert.armed = alert.armed && old.armed
+                alert.enabled = alert.enabled && old.enabled
+                alert.lastCheckedAt = [alert.lastCheckedAt, old.lastCheckedAt].compactMap { $0 }.max()
+                incoming.priceAlerts[i] = alert
+            }
+        }
         incoming.lots.merge(current.lots) { candidate, old in
             candidate.source == .officialVerified && old.source != .officialVerified ? candidate : old
         }
@@ -136,9 +146,17 @@ extension AppViewModel {
               let incoming = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes) else {
             ledgerError = "恢复预览已失效，请重新预览"; return false
         }
-        return commitLedger(requestID: plan.requestID) { state in
+        let success = commitLedger(requestID: plan.requestID) { state in
             state = incoming
         }
+        if success && plan.mode != "holdingAdjustment" {
+            quotes = quotes.mapValues { value in
+                var quote = value; quote.fromCache = true; quote.trusted = false
+                quote.crossNote = "恢复前留存参考，须重新刷新；不算来源、不触发"
+                return quote
+            }
+        }
+        return success
     }
 }
 

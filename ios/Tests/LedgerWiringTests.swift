@@ -3,6 +3,25 @@ import XCTest
 
 @MainActor
 final class LedgerWiringTests: XCTestCase {
+    func testRestoreCannotRearmOldAlertOrEraseDedup() throws {
+        let (vm, directory, _) = try model()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var alert = PriceAlert(code: "510300", name: "fixture", direction: "高于", targetPrice: 100)
+        alert.armed = false; alert.triggerCount = 2
+        XCTAssertTrue(vm.commitLedger { state in
+            state.priceAlerts = [alert]
+            state.reminderDedupKeys.insert("known-trigger")
+        })
+        var backup = vm.makeBackup(theme: "")
+        backup.ledger?.priceAlerts[0].armed = true
+        backup.ledger?.priceAlerts[0].triggerCount = 0
+        let plan = try vm.previewRestore(backup, mode: "replace")
+        XCTAssertTrue(vm.confirmRestore(plan))
+        XCTAssertFalse(vm.priceAlerts[0].armed)
+        XCTAssertEqual(vm.priceAlerts[0].triggerCount, 2)
+        XCTAssertTrue(vm.ledger?.state.reminderDedupKeys.contains("known-trigger") == true)
+    }
+
     func testSharedAdjustmentFixtures() throws {
         struct Fixture: Decodable {
             var id: String; var accountID: UUID; var code: String; var market: String; var currency: String
