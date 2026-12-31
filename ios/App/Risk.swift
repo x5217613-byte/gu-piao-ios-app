@@ -53,7 +53,7 @@ enum PositionSizer {
                     lots: lots, shares: shares, amount: amount, buyFee: buyFee,
                     totalCost: amount + buyFee, lossAtInvalidation: loss,
                     riskBudget: budget,
-                    note: "按\(market.displayName)\(lot)股一手取整\(market == .hk ? "（港股每手保守口径，真实每手可能不同）" : "")，费用已计入\(market == .hk ? "（港股按统一口径：佣金最低5港元、印花税双边向上取整、征费各计至仙）" : "")。只是仓位上限测算，不是买卖建议；实际亏损可能超过失效价测算（跳空/停牌/滑点）。")
+                    note: "按\(market.displayName)\(lot)股一手取整\(market == .hk ? "（港股每手保守口径，真实每手可能不同）" : "")，费用估算已计入\(market == .hk ? "（港股按统一口径估算：佣金最低5港元、印花税双边向上取整、征费各计至仙）" : "")。只是仓位上限测算，不是买卖建议；实际亏损可能超过失效价测算（跳空/停牌/滑点）。")
             }
             lots -= 1
         }
