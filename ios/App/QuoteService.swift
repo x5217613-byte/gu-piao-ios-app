@@ -575,16 +575,48 @@ extension QuoteService {
         return rows
     }
 
-    /// 数据中心取数：datacenter-web 失败再试 datacenter 节点（同空间 fetchDatacenter）；
-    /// 两节点都失败或零行返回 nil，由调用方标注暂取不到。
+    static let datacenterHosts = ["datacenter-web.eastmoney.com", "datacenter.eastmoney.com"]
+
+    /// 数据中心旧版接口 URL（/api/data/get?type=&sty=，2026-12-31 实测两节点均可达）：
+    /// v1 接口真机偶发失败时作备用路径，返回结构与 v1 相同（result.data）。
+    /// 编号子域（1./82.datacenter-web）实测断连，不用。
+    static func datacenterLegacyURLString(host: String, reportName: String, columns: String,
+                                          filter: String, sortColumns: String,
+                                          sortTypes: String, pageSize: Int) -> String? {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        func enc(_ v: String) -> String {
+            v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+        }
+        let firstSort = sortColumns.split(separator: ",").first.map(String.init) ?? sortColumns
+        let firstType = sortTypes.split(separator: ",").first.map(String.init) ?? sortTypes
+        let items: [(String, String)] = [
+            ("type", reportName), ("sty", columns), ("filter", filter),
+            ("st", firstSort), ("sr", firstType),
+            ("ps", String(pageSize)), ("p", "1"),
+        ]
+        let query = items.map { "\(enc($0.0))=\(enc($0.1))" }.joined(separator: "&")
+        return "https://\(host)/api/data/get?\(query)"
+    }
+
+    /// 数据中心取数：v1 两节点依次试，都失败再试旧版接口两节点（同空间）；
+    /// 全失败或零行返回 nil，由调用方标注暂取不到、保留旧值。
     static func datacenterRows(reportName: String, columns: String, filter: String = "",
                                sortColumns: String, sortTypes: String = "-1",
                                pageSize: Int) async -> [[String: Any]]? {
-        for host in ["datacenter-web.eastmoney.com", "datacenter.eastmoney.com"] {
+        for host in datacenterHosts {
             guard let url = datacenterURLString(host: host, reportName: reportName,
                                                 columns: columns, filter: filter,
                                                 sortColumns: sortColumns,
                                                 sortTypes: sortTypes, pageSize: pageSize),
+                  let root = await json(url, referer: "https://data.eastmoney.com/"),
+                  let rows = parseDatacenterRows(root) else { continue }
+            if !rows.isEmpty { return rows }
+        }
+        for host in datacenterHosts {
+            guard let url = datacenterLegacyURLString(host: host, reportName: reportName,
+                                                      columns: columns, filter: filter,
+                                                      sortColumns: sortColumns,
+                                                      sortTypes: sortTypes, pageSize: pageSize),
                   let root = await json(url, referer: "https://data.eastmoney.com/"),
                   let rows = parseDatacenterRows(root) else { continue }
             if !rows.isEmpty { return rows }
@@ -613,31 +645,60 @@ extension QuoteService {
         return rows.sorted { $0.changePct > $1.changePct }
     }
 
-    /// 板块轮动：行业板块涨幅前10 / 跌幅前5（新浪专题，延迟）；失败返回 nil。
+    /// 板块接口节点（2026-12-31 实测四条均可达、字段同位）：
+    /// vip/money 两主机 × newSinaHy/newFLJK(industry)，真机单节点失败时依次备用。
+    static let boardURLs = [
+        "https://vip.stock.finance.sina.com.cn/q/view/newSinaHy.php",
+        "https://money.finance.sina.com.cn/q/view/newSinaHy.php",
+        "https://vip.stock.finance.sina.com.cn/q/view/newFLJK.php?param=industry",
+        "https://money.finance.sina.com.cn/q/view/newFLJK.php?param=industry",
+    ]
+
+    /// 板块轮动：行业板块涨幅前10 / 跌幅前5（新浪专题，延迟）；全节点失败返回 nil。
     static func boards() async -> (top: [BoardItem], bottom: [BoardItem])? {
-        guard let text = await fetchGBK("https://vip.stock.finance.sina.com.cn/q/view/newSinaHy.php",
-                                        referer: "https://finance.sina.com.cn/") else { return nil }
-        let rows = parseSinaBoards(text)
-        guard !rows.isEmpty else { return nil }
-        return (Array(rows.prefix(10)), Array(rows.suffix(5).reversed()))
+        for url in boardURLs {
+            guard let text = await fetchGBK(url, referer: "https://finance.sina.com.cn/")
+            else { continue }
+            let rows = parseSinaBoards(text)
+            if rows.count >= 5 {
+                return (Array(rows.prefix(10)), Array(rows.suffix(5).reversed()))
+            }
+        }
+        return nil
     }
 
     // MARK: 龙虎榜（东财数据中心）
 
+    /// 龙虎榜解析：只留最近交易日；同一股票多条上榜原因合并成一条展示
+    /// （原因去重拼接）。各原因的净买额口径不同（窗口/席位不同，实测同股
+    /// 多条金额各异、也有完全重复行），相加会误导，故净额取绝对值最大
+    /// 一条、不相加，界面明示。按净额降序取前15只。
     static func parseBillboardRows(_ rows: [[String: Any]]) -> [BillItem] {
         let latest = rows.map { String(str($0["TRADE_DATE"]).prefix(10)) }.max() ?? ""
-        return rows
-            .filter { String(str($0["TRADE_DATE"]).prefix(10)) == latest }
-            .sorted { (num($0["BILLBOARD_NET_AMT"]) ?? 0) > (num($1["BILLBOARD_NET_AMT"]) ?? 0) }
-            .prefix(15)
-            .map { r in
-                BillItem(code: str(r["SECURITY_CODE"]),
-                         name: str(r["SECURITY_NAME_ABBR"]),
-                         date: latest,
-                         reason: str(r["EXPLANATION"]),
-                         netAmt: num(r["BILLBOARD_NET_AMT"]) ?? 0)
+        var byCode: [String: BillItem] = [:]
+        var reasonsByCode: [String: [String]] = [:]
+        for r in rows where String(str(r["TRADE_DATE"]).prefix(10)) == latest {
+            let code = str(r["SECURITY_CODE"])
+            guard !code.isEmpty else { continue }
+            let reason = str(r["EXPLANATION"])
+            if !reason.isEmpty, !(reasonsByCode[code]?.contains(reason) ?? false) {
+                reasonsByCode[code, default: []].append(reason)
             }
-            .filter { !$0.code.isEmpty }
+            let net = num(r["BILLBOARD_NET_AMT"]) ?? 0
+            if let prev = byCode[code], abs(prev.netAmt) >= abs(net) { continue }
+            byCode[code] = BillItem(code: code,
+                                    name: str(r["SECURITY_NAME_ABBR"]),
+                                    date: latest, reason: "", netAmt: net)
+        }
+        return byCode.values
+            .map { item in
+                var merged = item
+                merged.reason = (reasonsByCode[item.code] ?? []).joined(separator: "；")
+                return merged
+            }
+            .sorted { $0.netAmt > $1.netAmt }
+            .prefix(15)
+            .map { $0 }
     }
 
     /// 龙虎榜：最近交易日净买入靠前（东财数据中心专题）；失败返回 nil。
@@ -938,10 +999,11 @@ extension QuoteService {
     /// 未来解禁（东财数据中心专题）；失败返回 nil。
     static func liftCalendar(days: Int = 30) async -> [CalendarItem]? {
         let today = beijingDayString(format: "yyyy-MM-dd")
+        let until = beijingDayString(offsetDays: days, format: "yyyy-MM-dd")
         guard let rows = await datacenterRows(
             reportName: "RPT_LIFT_STAGE",
             columns: "SECURITY_CODE,SECURITY_NAME_ABBR,FREE_DATE,LIFT_MARKET_CAP",
-            filter: "(FREE_DATE>='\(today)')",
+            filter: "(FREE_DATE>='\(today)')(FREE_DATE<='\(until)')",
             sortColumns: "FREE_DATE,LIFT_MARKET_CAP", sortTypes: "1,-1",
             pageSize: 200) else { return nil }
         return parseLiftRows(rows)

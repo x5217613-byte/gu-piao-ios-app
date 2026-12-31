@@ -230,7 +230,7 @@ struct PriceAlertsCard: View {
             CardTitle(title: "自定义价格提醒",
                       sub: "仅App前台刷新/检查时触发，后台可能不提醒")
             Text(PriceAlertEngine.foregroundNote)
-                .font(.caption).foregroundStyle(.orange)
+                .font(.caption).foregroundStyle(Color.warningGPT)
                 .fixedSize(horizontal: false, vertical: true)
             Text("最近检查：\(DataFreshness.timeText(vm.priceAlertLastCheckedAt ?? mine.compactMap(\.lastCheckedAt).max()))（没检查过显示未知）。没触发分三类：数据异常暂停（行情过期/冲突/没拉到，恢复后自动再查、不用重建）/ 规则到期（到设定到期时间自动结束）/ 条件不再满足（已触发过、价格没回到另一侧重新布防）。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -291,7 +291,7 @@ struct PriceAlertsCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(.orange) }
+                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(Color.warningGPT) }
             }
         }
     }

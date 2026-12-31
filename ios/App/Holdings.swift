@@ -203,7 +203,7 @@ enum HoldingSummary {
 
 struct HoldingsView: View {
     @EnvironmentObject var vm: AppViewModel
-    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
     @State private var showImport = false
     @State private var showManual = false
     @State private var assetsAText = ""
@@ -254,7 +254,7 @@ struct HoldingsView: View {
                               sub: "市值 \(currencyText(s.marketValue, market: s.market)) · 浮盈亏 \(s.pnl >= 0 ? "赚" : "亏") \(currencyText(abs(s.pnl), market: s.market))\(s.pnlPct.map { "（\(pctText($0))）" } ?? "")")
                     if s.pricedCount < s.rows.count {
                         Text("有 \(s.rows.count - s.pricedCount) 只没拉到现价，没计入市值小计，刷新行情后再看。")
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.caption).foregroundStyle(Color.warningGPT)
                     }
                     HStack(spacing: 8) {
                         Text("总资产（\(s.market.currencyName)，选填算总仓位）")
@@ -274,7 +274,7 @@ struct HoldingsView: View {
                     ForEach(s.rows) { row in
                         HoldingRowView(row: row)
                     }
-                    Text(PortfolioRisk.assess(summary: s).note).font(.caption).foregroundStyle(.orange)
+                    Text(PortfolioRisk.assess(summary: s).note).font(.caption).foregroundStyle(Color.warningGPT)
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(PortfolioRisk.assess(summary: s).lines) { line in
                         Text("\(line.name)：占\(String(format: "%.1f%%", line.weightPct))\(line.distanceToCostPct.map { "，距成本 \(pctText($0))" } ?? "，距成本暂无现价")")
@@ -353,7 +353,7 @@ private struct HoldingRowView: View {
                     }.font(.body.bold())
                 }
                 .textFieldStyle(.roundedBorder)
-                if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.orange) }
+                if !note.isEmpty { Text(note).font(.caption).foregroundStyle(Color.warningGPT) }
             }
         }
         .padding(.vertical, 4)
@@ -410,7 +410,7 @@ private struct ManualHoldingForm: View {
 struct HoldingImportView: View {
     @EnvironmentObject var vm: AppViewModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var candidates: [HoldingCandidate] = []
     @State private var busy = false
@@ -463,7 +463,7 @@ struct HoldingImportView: View {
                                         .keyboardType(.decimalPad)
                                 }
                                 if !cand.note.isEmpty {
-                                    Text(cand.note).font(.caption).foregroundStyle(.orange)
+                                    Text(cand.note).font(.caption).foregroundStyle(Color.warningGPT)
                                 }
                             }
                             .textFieldStyle(.roundedBorder)
