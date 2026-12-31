@@ -4,7 +4,7 @@ import Vision
 import UIKit
 
 // MARK: - 自选截图导入：选截图 -> 本机 OCR 识别代码/名称 -> 勾选确认 -> 导入自选
-// OCR 在手机本地跑（Vision），图片不上传；只有名称没代码时，用东财公开搜索接口反查代码。
+// OCR 在手机本地跑（Vision），图片不上传；只有名称没代码时，用东财专题搜索反查代码（延迟，许可未确认）。
 
 struct ImportCandidate: Identifiable {
 var code: String
@@ -18,7 +18,18 @@ enum WatchlistOCR {
 /// 识别一张图里的全部文字行（按从上到下、从左到右排）
 static func recognize(_ image: UIImage) async -> [String] {
 guard let cg = image.cgImage else { return []}
-let orientation = CGImagePropertyOrientation(rawValue: UInt32(image.imageOrientation.rawValue)) ?? .up
+let orientation: CGImagePropertyOrientation
+switch image.imageOrientation {
+case .up: orientation = .up
+case .down: orientation = .down
+case .left: orientation = .left
+case .right: orientation = .right
+case .upMirrored: orientation = .upMirrored
+case .downMirrored: orientation = .downMirrored
+case .leftMirrored: orientation = .leftMirrored
+case .rightMirrored: orientation = .rightMirrored
+@unknown default: orientation = .up
+}
 return await Task.detached(priority: .userInitiated) {
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
@@ -181,7 +192,7 @@ Image(systemName: "chevron.right").foregroundStyle(t.dim)
 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.border))
 }
 .foregroundStyle(.primary)
-Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。识别在手机本地完成，图片不上传。")
+Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。识别在手机本地完成，图片不上传；只有名称时用东财专题搜索反查代码（延迟，许可未确认）。")
 .font(.footnote).foregroundStyle(t.dim)
 if busy {
 HStack(spacing: 10) {
@@ -213,6 +224,7 @@ Toggle(isOn: $cand.selected) {
 HStack(spacing: 8) {
 VStack(alignment:.leading, spacing: 2) {
 Text(cand.name).font(.body.bold())
+.fixedSize(horizontal: false, vertical: true)
 Text(cand.code).font(.caption).foregroundStyle(t.dim)
 }
 Spacer()
@@ -257,13 +269,17 @@ Task { await load(items)}
 private func load(_ items: [PhotosPickerItem]) async {
 busy = true; message = ""; candidates = []; images = []
 var lines: [String] = []
+var loadFailed = 0
 for item in items {
 if let data = try? await item.loadTransferable(type: Data.self),
 let img = UIImage(data: data) {
 images.append(img)
 lines += await WatchlistOCR.recognize(img)
+} else {
+loadFailed += 1
 }
 }
+pickerItems = [] // 清空选择，同一张图也能重新选一次
 let existing = Set(vm.watchlist.map(\.code))
 let parsed = WatchlistOCR.parse(lines: lines, existing: existing)
 var out = parsed.found
@@ -281,7 +297,9 @@ unresolved += 1
 }
 candidates = out
 busy = false
-if out.isEmpty {
+if loadFailed > 0 && out.isEmpty {
+message = "有 \(loadFailed) 张图读不出来，换一张截图再试。"
+} else if out.isEmpty {
 message = "没识别到股票。换一张包含股票代码或名称的自选列表截图再试，图别太糊。"
 } else if unresolved > 0 {
 message = "有 \(unresolved) 个名称没查到对应代码，已跳过；其余勾选后点导入。"

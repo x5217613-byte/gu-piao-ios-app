@@ -11,7 +11,8 @@ struct QuoteBatch {
 /// 校验与合并口径统一在 QuoteValidation（价差容忍 max(0.01元, 两源较低价×0.1%) 同空间，不用均价；
 /// 东财第三源只诊断不裁决不补位，冲突仍暂停信号/模拟成交；单源过全校验
 /// 才可触发；新鲜度分开：交易时段可展示滞后≤15分钟、可触发滞后≤3分钟，
-/// 3–15分钟只展示暂停触发；缓存不算一源）。东财另作专题数据（K线/板块/龙虎榜等）。
+/// 3–15分钟只展示暂停触发；缓存不算一源）。专题与空间对齐：国际/两市成交额/板块走新浪，东财只作第三源诊断及
+/// K线/快讯/公告/数据中心/涨停池等专题（延迟、许可未确认）。
 /// 2026-12-31 实测：腾讯 web.sqt.gtimg.cn、新浪 hq.sinajs.cn 均返回 GBK 文本；
 /// 东财 push2 当时 502，故报价不再以东财为唯一来源。
 enum QuoteService {
@@ -83,7 +84,7 @@ enum QuoteService {
         guard let url = URL(string: urlString) else { return nil }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                              timeoutInterval: 8)
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)", forHTTPHeaderField: "User-Agent")
         req.setValue(referer, forHTTPHeaderField: "Referer")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -153,10 +154,14 @@ enum QuoteService {
         let secids = stocks.map(\.secid).joined(separator: ",")
         let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f5,f124&secids=\(secids)")!
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                             timeoutInterval: 6)
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                             timeoutInterval: 12)
+        req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)", forHTTPHeaderField: "User-Agent")
         req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
-        let (data, _) = try await URLSession.shared.data(for: req)
+        await waitEastmoneySlot()
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
         struct Resp: Decodable {
             struct Body: Decodable {
                 struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double?; let f5: Double?; let f124: Double? }
@@ -184,53 +189,137 @@ enum QuoteService {
         return String(line[line.index(after: first)..<last])
     }
 
-    /// 国际指数（消息面，东财专题）：标普/纳指/恒生/日经/美元/离岸人民币/黄金/原油
+    /// 国际指数（消息面，新浪专题，与空间同口径）：标普/纳指/恒生/日经/美元/离岸人民币/黄金/原油。
+    /// 新浪 hq.sinajs.cn GBK 文本；取不到抛错，由界面保留旧值并标注失败，不静默当新数据。
     static func indices() async throws -> [Quote] {
-        let pairs = [("100.SPX", "标普500"), ("100.NDX", "纳斯达克"), ("100.HSI", "恒生"),
-                     ("100.N225", "日经225"), ("100.UDI", "美元指数"), ("133.USDCNH", "离岸人民币"),
-                     ("101.GC00Y", "黄金"), ("102.CL00Y", "原油")]
-        let secids = pairs.map(\.0).joined(separator: ",")
-        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f124&secids=\(secids)")!
-        let (data, _) = try await URLSession.shared.data(from: url)
-        struct Resp: Decodable {
-            struct Body: Decodable {
-                struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double?; let f124: Double? }
-                let diff: [Diff]?
+        let list = "int_sp500,int_nasdaq,int_hangseng,int_nikkei,DINIW,fx_susdcnh,hf_GC,hf_CL"
+        guard let text = await fetchGBK("https://hq.sinajs.cn/list=\(list)",
+                                        referer: "https://finance.sina.com.cn/") else {
+            throw URLError(.badServerResponse)
+        }
+        let out = parseSinaIndices(text, fetchedAt: Date())
+        guard !out.isEmpty else { throw URLError(.badServerResponse) }
+        return out
+    }
+
+    /// 新浪变量文本解析：var hq_str_xxx="a,b,c";（与空间 parseSinaVars 同口径，空值跳过）
+    static func parseSinaVars(_ text: String) -> [String: [String]] {
+        var out: [String: [String]] = [:]
+        guard let regex = try? NSRegularExpression(
+            pattern: #"hq_str_([A-Za-z0-9_]+)="([^"]*)""#) else { return out }
+        let ns = text as NSString
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let key = ns.substring(with: m.range(at: 1))
+            let val = ns.substring(with: m.range(at: 2))
+            if !key.isEmpty && !val.isEmpty {
+                out[key] = val.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             }
-            let data: Body?
         }
-        let resp = try JSONDecoder().decode(Resp.self, from: data)
-        let now = Date()
-        return (resp.data?.diff ?? []).compactMap { d in
-            // 价格缺失/为0视为无数据，不拿0价覆盖旧行情
-            guard let price = d.f2, price > 0 else { return nil }
-            let qt = (d.f124 ?? 0) > 0 ? Date(timeIntervalSince1970: d.f124 ?? 0) : nil
-            return Quote(code: d.f12, name: d.f14, price: price,
-                         changePct: d.f3 ?? 0, quoteTime: qt, fetchedAt: now, source: "东财专题")
+        return out
+    }
+
+    /// 国际指数解析（字段口径同空间 INTL_DEFS）：
+    /// int_*：名称,点位,涨跌,涨跌幅%；hf_*：现价在0、昨收在8；fx_*：时间,现价,...,涨跌幅%在10；
+    /// DINIW：时间,现价（源站不给涨跌幅，界面显示「—」，不编造 0%）。
+    static func parseSinaIndices(_ text: String, fetchedAt: Date) -> [Quote] {
+        let vars = parseSinaVars(text)
+        let defs: [(key: String, name: String, kind: String)] = [
+            ("int_sp500", "标普500", "int"), ("int_nasdaq", "纳斯达克", "int"),
+            ("int_hangseng", "恒生指数", "int"), ("int_nikkei", "日经225", "int"),
+            ("DINIW", "美元指数", "diniw"), ("fx_susdcnh", "离岸人民币", "fx"),
+            ("hf_GC", "黄金", "hf"), ("hf_CL", "原油", "hf"),
+        ]
+        return defs.compactMap { def in
+            guard let f = vars[def.key] else { return nil }
+            func num(_ i: Int) -> Double? { f.indices.contains(i) ? Double(f[i]) : nil }
+            let value: Double?
+            var pct: Double? = nil
+            switch def.kind {
+            case "int": value = num(1); pct = num(3)
+            case "hf":
+                value = num(0)
+                if let v = value, let prev = num(8), prev > 0 { pct = (v - prev) / prev * 100 }
+            case "fx": value = num(1); pct = num(10)
+            default: value = num(1)
+            }
+            guard let price = value, price > 0 else { return nil }
+            var q = Quote(code: def.key, name: def.name, price: price,
+                          changePct: pct ?? 0, quoteTime: nil, fetchedAt: fetchedAt,
+                          source: "新浪专题")
+            q.crossNote = pct == nil ? "延迟数据，涨跌幅暂无" : "延迟数据"
+            q.trusted = false   // 专题展示，不参与信号/模拟触发
+            return q
         }
     }
 
-    /// 日K（东财专题，前复权长数据）：报价主源已切腾讯/新浪，K线仍用东财
+    /// 两市成交额（亿）：新浪 s_ 指数格式 名称,点位,涨跌,涨跌幅%,成交量(手),成交额(万元)，
+    /// 沪深合计（与空间 fetchIntlAndAmount 同口径）；任一缺失返回 nil，不拿单市冒充两市。
+    static func parseSinaTurnoverYi(_ text: String) -> Double? {
+        let vars = parseSinaVars(text)
+        func amountYi(_ key: String) -> Double? {
+            guard let f = vars[key], f.indices.contains(5), let wan = Double(f[5]) else { return nil }
+            return wan / 10000
+        }
+        guard let sh = amountYi("s_sh000001"), let sz = amountYi("s_sz399001") else { return nil }
+        return sh + sz
+    }
+
+    /// 日K（东财专题，前复权长数据）：报价主源已切腾讯/新浪，K线仍用东财 push2his，
+    /// 三个负载节点依次尝试（同空间），限频、查 HTTP 状态、校验返回代码一致。
     static func klines(for stock: StockRef, limit: Int = 750) async throws -> [KLine] {
-        let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(stock.secid)&fields1=f1&fields2=f51,f53&klt=101&fqt=1&beg=0&end=20500101")!
-        let (data, _) = try await URLSession.shared.data(from: url)
+        var comps = URLComponents()
+        comps.scheme = "https"
+        comps.path = "/api/qt/stock/kline/get"
+        comps.queryItems = [
+            URLQueryItem(name: "secid", value: stock.secid),
+            URLQueryItem(name: "fields1", value: "f1,f2,f3,f4,f5,f6"),
+            URLQueryItem(name: "fields2", value: "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"),
+            URLQueryItem(name: "klt", value: "101"),
+            URLQueryItem(name: "fqt", value: "1"),
+            URLQueryItem(name: "beg", value: "0"),
+            URLQueryItem(name: "end", value: "20500101"),
+        ]
         struct Resp: Decodable {
-            struct Body: Decodable { let klines: [String]? }
+            struct Body: Decodable { let code: String?; let klines: [String]? }
             let data: Body?
         }
-        let resp = try JSONDecoder().decode(Resp.self, from: data)
-        let lines = (resp.data?.klines ?? []).compactMap { s -> KLine? in
-            let p = s.split(separator: ",")
-            guard p.count >= 2, let c = Double(p[1]) else { return nil }
-            return KLine(date: String(p[0]), close: c)
+        for host in ["push2his.eastmoney.com", "1.push2his.eastmoney.com", "2.push2his.eastmoney.com"] {
+            comps.host = host
+            guard let url = comps.url else { continue }
+            guard let data = await fetchData(url.absoluteString,
+                                             referer: "https://quote.eastmoney.com/",
+                                             eastmoney: true, timeout: 15),
+                  let resp = try? JSONDecoder().decode(Resp.self, from: data),
+                  let body = resp.data, body.code == nil || body.code == stock.code,
+                  let raw = body.klines, !raw.isEmpty else { continue }
+            let lines = raw.compactMap { s -> KLine? in
+                let p = s.split(separator: ",")
+                guard p.count >= 3, let c = Double(p[2]), c > 0 else { return nil }
+                return KLine(date: String(p[0]), close: c)
+            }
+            if !lines.isEmpty { return Array(lines.suffix(limit)) }
         }
-        return Array(lines.suffix(limit))
+        throw URLError(.badServerResponse)
     }
 
-    /// 财经快讯（东财公开接口）；失败返回空，界面如实标注。
-    static func fastNews() async -> [NewsItem] {
-        let url = URL(string: "https://np-weblist.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=102&pageSize=20&req_trace=1")!
-        guard let (data, _) = try? await URLSession.shared.data(from: url) else { return [] }
+    /// 财经快讯（东财专题）：失败返回 nil（与「暂无快讯」区分），界面保留旧值并标注。
+    static func fastNews() async -> [NewsItem]? {
+        var comps = URLComponents()
+        comps.scheme = "https"
+        comps.host = "np-weblist.eastmoney.com"
+        comps.path = "/comm/web/getFastNewsList"
+        comps.queryItems = [
+            URLQueryItem(name: "client", value: "web"),
+            URLQueryItem(name: "biz", value: "web_724"),
+            URLQueryItem(name: "fastColumn", value: "102"),
+            URLQueryItem(name: "sortEnd", value: ""),
+            URLQueryItem(name: "pageSize", value: "30"),
+            URLQueryItem(name: "req_trace", value: String(Int(Date().timeIntervalSince1970 * 1000))),
+        ]
+        guard let url = comps.url,
+              let data = await fetchData(url.absoluteString,
+                                         referer: "https://kuaixun.eastmoney.com/",
+                                         eastmoney: true, timeout: 15) else { return nil }
         struct Resp: Decodable {
             struct Body: Decodable {
                 struct Item: Decodable { let title: String?; let summary: String?; let showTime: String? }
@@ -238,175 +327,428 @@ enum QuoteService {
             }
             let data: Body?
         }
-        guard let resp = try? JSONDecoder().decode(Resp.self, from: data) else { return [] }
-        return (resp.data?.fastNewsList ?? []).compactMap {
-            let t = $0.title ?? $0.summary ?? ""
-            return t.isEmpty ? nil : NewsItem(title: t, time: $0.showTime ?? "")
+        guard let resp = try? JSONDecoder().decode(Resp.self, from: data),
+              let list = resp.data?.fastNewsList else { return nil }
+        return list.compactMap { item in
+            let title = (item.title?.isEmpty == false) ? item.title! : (item.summary ?? "")
+            guard !title.isEmpty else { return nil }
+            return NewsItem(title: title, time: item.showTime ?? "")
         }
     }
 }
 
+/// 东财专题限频：相邻请求开始时间至少间隔 800ms（同空间 throttledEastmoney 口径），
+/// 避免全页刷新时一串专题请求把公开接口打到限流/封禁；被限流即停、不绕过。
+actor EastmoneyThrottle {
+    static let shared = EastmoneyThrottle()
+    private var nextAllowed: Date? = nil
+    func reserve() -> TimeInterval {
+        let now = Date()
+        let start = max(now, nextAllowed ?? now)
+        nextAllowed = start.addingTimeInterval(0.8)
+        return start.timeIntervalSince(now)
+    }
+}
+
 extension QuoteService {
-    static func json(_ urlString: String) async -> [String: Any]? {
+    static func waitEastmoneySlot() async {
+        let delay = await EastmoneyThrottle.shared.reserve()
+        if delay > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        }
+    }
+
+    /// 通用抓取：查 HTTP 状态、带超时与正确 Referer；东财专题先过限频槽。
+    /// 失败/非 2xx 返回 nil，由调用方如实标注缺失，不拿错误页当数据解析。
+    static func fetchData(_ urlString: String, referer: String,
+                          eastmoney: Bool, timeout: TimeInterval = 15) async -> Data? {
         guard let url = URL(string: urlString) else { return nil }
-        var req = URLRequest(url: url)
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
+        if eastmoney { await waitEastmoneySlot() }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                             timeoutInterval: timeout)
+        req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)",
+                     forHTTPHeaderField: "User-Agent")
+        req.setValue(referer, forHTTPHeaderField: "Referer")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else { return nil }
+        return data
+    }
+
+    static func json(_ urlString: String, referer: String = "https://quote.eastmoney.com/",
+                     eastmoney: Bool = true, timeout: TimeInterval = 15) async -> [String: Any]? {
+        guard let data = await fetchData(urlString, referer: referer,
+                                         eastmoney: eastmoney, timeout: timeout),
               let obj = try? JSONSerialization.jsonObject(with: data),
               let dict = obj as? [String: Any] else { return nil }
         return dict
     }
 
     static func num(_ v: Any?) -> Double? {
-        if let d = v as? Double { return d }
+        if let d = v as? Double { return d.isFinite ? d : nil }
         if let i = v as? Int { return Double(i) }
-        if let s = v as? String { return Double(s) }
+        if let s = v as? String, !s.trimmingCharacters(in: .whitespaces).isEmpty {
+            return Double(s)
+        }
         return nil
     }
 
-    /// 板块轮动：行业板块涨幅前10 / 跌幅前5（东财，延迟）
-    static func boards() async -> (top: [BoardItem], bottom: [BoardItem]) {
-        func fetch(po: Int, pz: Int) async -> [BoardItem] {
-            let u = "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=\(pz)&po=\(po)&np=1&fltt=2&invt=2&fid=f3&fs=m:90+t:2&fields=f14,f3,f62"
-            guard let root = await json(u),
-                  let data = root["data"] as? [String: Any],
-                  let diff = data["diff"] as? [[String: Any]] else { return [] }
-            return diff.compactMap { d in
-                guard let name = d["f14"] as? String else { return nil }
-                return BoardItem(name: name, changePct: num(d["f3"]) ?? 0, inflow: num(d["f62"]) ?? 0)
+    static func str(_ v: Any?) -> String {
+        if let s = v as? String { return s }
+        if let n = num(v) { return String(format: "%g", n) }
+        return ""
+    }
+
+    /// 北京时间日期串（push2ex 涨停池/解禁/日历用，时区固定 Asia/Shanghai，不随设备时区漂移）
+    static func beijingDayString(offsetDays: Int = 0, now: Date = Date(),
+                                 format: String = "yyyyMMdd") -> String {
+        beijingFormatter(format).string(from: now.addingTimeInterval(Double(offsetDays) * 86400))
+    }
+
+    // MARK: 东财数据中心（datacenter，与空间同口径：source/client 参数、data Referer、限频）
+
+    static func datacenterURLString(host: String, reportName: String, columns: String,
+                                    filter: String, sortColumns: String,
+                                    sortTypes: String, pageSize: Int) -> String? {
+        // 手工百分号编码：filter 里的引号/括号/空格不能原样进 URL
+        // （URLComponents 默认不编码单引号，真机上容易被接口拒）
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        func enc(_ v: String) -> String {
+            v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+        }
+        let items: [(String, String)] = [
+            ("reportName", reportName), ("columns", columns), ("filter", filter),
+            ("sortColumns", sortColumns), ("sortTypes", sortTypes),
+            ("pageSize", String(pageSize)), ("pageNumber", "1"),
+            ("source", "WEB"), ("client", "WEB"),
+        ]
+        let query = items.map { "\(enc($0.0))=\(enc($0.1))" }.joined(separator: "&")
+        return "https://\(host)/api/data/v1/get?\(query)"
+    }
+
+    /// 数据中心响应解析：success=false 或无 result 视为失败（nil），与「成功但零行」区分
+    static func parseDatacenterRows(_ root: [String: Any]) -> [[String: Any]]? {
+        if let success = root["success"] as? Bool, !success { return nil }
+        guard let result = root["result"] as? [String: Any],
+              let rows = result["data"] as? [[String: Any]] else { return nil }
+        return rows
+    }
+
+    /// 数据中心取数：datacenter-web 失败再试 datacenter 节点（同空间 fetchDatacenter）；
+    /// 两节点都失败或零行返回 nil，由调用方标注暂取不到。
+    static func datacenterRows(reportName: String, columns: String, filter: String = "",
+                               sortColumns: String, sortTypes: String = "-1",
+                               pageSize: Int) async -> [[String: Any]]? {
+        for host in ["datacenter-web.eastmoney.com", "datacenter.eastmoney.com"] {
+            guard let url = datacenterURLString(host: host, reportName: reportName,
+                                                columns: columns, filter: filter,
+                                                sortColumns: sortColumns,
+                                                sortTypes: sortTypes, pageSize: pageSize),
+                  let root = await json(url, referer: "https://data.eastmoney.com/"),
+                  let rows = parseDatacenterRows(root) else { continue }
+            if !rows.isEmpty { return rows }
+        }
+        return nil
+    }
+
+    // MARK: 板块轮动（新浪行业板块，与空间 fetchSectors 同口径）
+
+    /// 新浪板块文本解析：var ... = {"code":"代码,名称,...,涨跌幅%在5,成交额(元)在7,领涨股在12",...}
+    /// 返回按涨跌幅降序的全部板块；成交额是成交额，不冒充主力净流入。
+    static func parseSinaBoards(_ text: String) -> [BoardItem] {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
+              start < end,
+              let data = String(text[start...end]).data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let dict = obj as? [String: String] else { return [] }
+        let rows = dict.values.compactMap { raw -> BoardItem? in
+            let f = raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard f.count > 5, !f[1].isEmpty, let pct = Double(f[5]) else { return nil }
+            let amount = f.indices.contains(7) ? Double(f[7]) : nil
+            return BoardItem(name: f[1], changePct: pct,
+                             amountYi: amount.map { $0 / 1e8 },
+                             leader: f.indices.contains(12) ? f[12] : "")
+        }
+        return rows.sorted { $0.changePct > $1.changePct }
+    }
+
+    /// 板块轮动：行业板块涨幅前10 / 跌幅前5（新浪专题，延迟）；失败返回 nil。
+    static func boards() async -> (top: [BoardItem], bottom: [BoardItem])? {
+        guard let text = await fetchGBK("https://vip.stock.finance.sina.com.cn/q/view/newSinaHy.php",
+                                        referer: "https://finance.sina.com.cn/") else { return nil }
+        let rows = parseSinaBoards(text)
+        guard !rows.isEmpty else { return nil }
+        return (Array(rows.prefix(10)), Array(rows.suffix(5).reversed()))
+    }
+
+    // MARK: 龙虎榜（东财数据中心）
+
+    static func parseBillboardRows(_ rows: [[String: Any]]) -> [BillItem] {
+        let latest = rows.map { String(str($0["TRADE_DATE"]).prefix(10)) }.max() ?? ""
+        return rows
+            .filter { String(str($0["TRADE_DATE"]).prefix(10)) == latest }
+            .sorted { (num($0["BILLBOARD_NET_AMT"]) ?? 0) > (num($1["BILLBOARD_NET_AMT"]) ?? 0) }
+            .prefix(15)
+            .map { r in
+                BillItem(code: str(r["SECURITY_CODE"]),
+                         name: str(r["SECURITY_NAME_ABBR"]),
+                         date: latest,
+                         reason: str(r["EXPLANATION"]),
+                         netAmt: num(r["BILLBOARD_NET_AMT"]) ?? 0)
             }
-        }
-        async let top = fetch(po: 1, pz: 10)
-        async let bottom = fetch(po: 0, pz: 5)
-        return await (top, bottom)
+            .filter { !$0.code.isEmpty }
     }
 
-    /// 龙虎榜：最近交易日净买入靠前（东财数据中心）
-    static func billboard() async -> [BillItem] {
-        let u = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,SECURITY_NAME_ABBR,TRADE_DATE,EXPLANATION,BILLBOARD_NET_AMT&pageSize=60&sortColumns=TRADE_DATE,BILLBOARD_NET_AMT&sortTypes=-1,-1"
-        guard let root = await json(u),
-              let result = root["result"] as? [String: Any],
-              let rows = result["data"] as? [[String: Any]] else { return [] }
-        let latest = (rows.first?["TRADE_DATE"] as? String) ?? ""
-        return rows.filter { ($0["TRADE_DATE"] as? String) == latest }.prefix(15).map { r in
-            BillItem(code: r["SECURITY_CODE"] as? String ?? "",
-                     name: r["SECURITY_NAME_ABBR"] as? String ?? "",
-                     date: String(latest.prefix(10)),
-                     reason: r["EXPLANATION"] as? String ?? "",
-                     netAmt: num(r["BILLBOARD_NET_AMT"]) ?? 0)
-        }
+    /// 龙虎榜：最近交易日净买入靠前（东财数据中心专题）；失败返回 nil。
+    static func billboard() async -> [BillItem]? {
+        guard let rows = await datacenterRows(
+            reportName: "RPT_DAILYBILLBOARD_DETAILSNEW",
+            columns: "SECURITY_CODE,SECURITY_NAME_ABBR,TRADE_DATE,EXPLANATION,BILLBOARD_NET_AMT",
+            sortColumns: "TRADE_DATE,BILLBOARD_NET_AMT", sortTypes: "-1,-1",
+            pageSize: 60) else { return nil }
+        let out = parseBillboardRows(rows)
+        return out.isEmpty ? nil : out
     }
 
-    /// 资金面与情绪：两市成交/涨跌家数/涨跌停家数/融资余额
-    static func mood() async -> MarketMood {
+    // MARK: 资金面与情绪（两市成交额新浪 + 涨跌停池 push2ex + 融资余额数据中心）
+
+    static func parseLimitPoolCount(_ root: [String: Any]) -> Int? {
+        guard let data = root["data"] as? [String: Any] else { return nil }
+        if let tc = num(data["tc"]) { return Int(tc) }
+        if let pool = data["pool"] as? [Any] { return pool.count }
+        return nil
+    }
+
+    static func mood(now: Date = Date()) async -> MarketMood {
         var m = MarketMood()
-        let idx = "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f6,f104,f105&secids=1.000001,0.399001"
-        if let root = await json(idx),
-           let data = root["data"] as? [String: Any],
-           let diff = data["diff"] as? [[String: Any]], !diff.isEmpty {
-            m.turnoverYi = diff.reduce(0) { $0 + (num($1["f6"]) ?? 0) } / 1e8
-            m.upCount = diff.reduce(0) { $0 + Int(num($1["f104"]) ?? 0) }
-            m.downCount = diff.reduce(0) { $0 + Int(num($1["f105"]) ?? 0) }
+        var problems: [String] = []
+        // 两市成交额：新浪 s_ 指数（同空间），不再走东财 push2
+        if let text = await fetchGBK("https://hq.sinajs.cn/list=s_sh000001,s_sz399001",
+                                     referer: "https://finance.sina.com.cn/"),
+           let total = parseSinaTurnoverYi(text) {
+            m.turnoverYi = total
+        } else {
+            problems.append("两市成交额暂取不到（新浪专题）")
         }
-        let fmt = DateFormatter(); fmt.dateFormat = "yyyyMMdd"
+        // 涨停/跌停家数：东财 push2ex，日期按北京时间往前找最近有数据的一天
+        var poolFound = false
         for back in 0...4 {
-            let day = fmt.string(from: Date().addingTimeInterval(Double(-back) * 86400))
+            let day = beijingDayString(offsetDays: -back, now: now)
             let zt = "https://push2ex.eastmoney.com/getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=fbt:asc&date=\(day)"
-            if let root = await json(zt), let data = root["data"] as? [String: Any],
-               let tc = num(data["tc"]), tc > 0 {
-                m.limitUp = Int(tc)
-                let dt = "https://push2ex.eastmoney.com/getTopicDTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=fund:asc&date=\(day)"
-                if let r2 = await json(dt), let d2 = r2["data"] as? [String: Any] {
-                    m.limitDown = Int(num(d2["tc"]) ?? 0)
-                }
-                break
+            guard let root = await json(zt), let tc = parseLimitPoolCount(root), tc > 0 else { continue }
+            m.limitUp = tc
+            m.poolDate = "\(day.prefix(4))-\(day.dropFirst(4).prefix(2))-\(day.suffix(2))"
+            let dt = "https://push2ex.eastmoney.com/getTopicDTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=fund:asc&date=\(day)"
+            if let r2 = await json(dt), let dc = parseLimitPoolCount(r2) {
+                m.limitDown = dc
             }
+            poolFound = true
+            break
         }
-        let rz = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_RZRQ_LSHJ&columns=DIM_DATE,RZYE&pageSize=1&sortColumns=DIM_DATE&sortTypes=-1"
-        if let root = await json(rz), let result = root["result"] as? [String: Any],
-           let row = (result["data"] as? [[String: Any]])?.first {
-            m.marginYi = (num(row["RZYE"]) ?? 0) / 1e8
-            m.marginDate = String(((row["DIM_DATE"] as? String) ?? "").prefix(10))
+        if !poolFound { problems.append("涨跌停家数暂取不到（东财专题）") }
+        // 融资余额：东财数据中心（带 source/client，同空间）
+        if let rows = await datacenterRows(reportName: "RPTA_RZRQ_LSHJ",
+                                           columns: "DIM_DATE,RZYE",
+                                           sortColumns: "DIM_DATE", pageSize: 1),
+           let row = rows.first, let bal = num(row["RZYE"]) {
+            m.marginYi = bal / 1e8
+            m.marginDate = String(str(row["DIM_DATE"]).prefix(10))
+        } else {
+            problems.append("融资余额暂取不到（东财专题）")
         }
+        m.sourceNote = "两市成交额：新浪专题 · 涨跌停/融资：东财专题（延迟）"
+        m.problemNote = problems.isEmpty ? nil : problems.joined(separator: "；")
         m.northNote = "北向资金已改为季度披露，不再公布每日净买入"
         return m
     }
 
-    /// 个股估值字段：PE/PB/ROE（ETF 无此数据，如实返回 nil）
+    // MARK: 个股估值（东财数据中心，与空间基本面同源；不再走 push2）
+
+    /// 东财财报接口 SECUCODE：沪市 .SH，深市 .SZ，北交所 .BJ
+    static func secucode(for code: String) -> String? {
+        guard code.count == 6, code.allSatisfy(\.isNumber), let first = code.first else { return nil }
+        if "69".contains(first) { return "\(code).SH" }
+        if "03".contains(first) { return "\(code).SZ" }
+        if "48".contains(first) || code.hasPrefix("920") { return "\(code).BJ" }
+        return nil
+    }
+
+    static func isETFCode(_ code: String) -> Bool {
+        ["51", "52", "53", "56", "58", "15", "16", "18"].contains(String(code.prefix(2)))
+    }
+
+    /// 估值/ROE 解析：PE(TTM)/PB 取估值表最新一行；ROE 近似 TTM 同空间口径
+    /// （最新累计 + 上年年报 − 上年同期累计，凑不齐取最近年报）。
+    static func parseFundamentals(valuationRows: [[String: Any]],
+                                  financeRows: [[String: Any]],
+                                  code: String, secucode: String)
+        -> (pe: Double?, pb: Double?, roe: Double?) {
+        var pe: Double? = nil, pb: Double? = nil, roe: Double? = nil
+        let vRows = valuationRows
+            .filter { str($0["SECURITY_CODE"]) == code }
+            .sorted { str($0["TRADE_DATE"]) < str($1["TRADE_DATE"]) }
+        if let last = vRows.last {
+            pe = num(last["PE_TTM"]); pb = num(last["PB_MRQ"])
+        }
+        let fRows = financeRows
+            .filter { str($0["SECUCODE"]) == secucode }
+            .sorted { str($0["REPORT_DATE"]) > str($1["REPORT_DATE"]) }
+        if let latest = fRows.first {
+            let date = String(str(latest["REPORT_DATE"]).prefix(10))
+            if date.hasSuffix("-12-31") {
+                roe = num(latest["ROEJQ"])
+            } else if date.count == 10, let year = Int(date.prefix(4)),
+                      let cur = num(latest["ROEJQ"]),
+                      let prevAnnual = fRows.first(where: {
+                          String(str($0["REPORT_DATE"]).prefix(10)) == "\(year - 1)-12-31"
+                      }).flatMap({ num($0["ROEJQ"]) }),
+                      let samePrev = fRows.first(where: {
+                          String(str($0["REPORT_DATE"]).prefix(10)) == "\(year - 1)\(date.dropFirst(4))"
+                      }).flatMap({ num($0["ROEJQ"]) }) {
+                roe = cur + prevAnnual - samePrev
+            } else {
+                roe = fRows.first(where: {
+                    String(str($0["REPORT_DATE"]).prefix(10)).hasSuffix("-12-31")
+                        && num($0["ROEJQ"]) != nil
+                }).flatMap { num($0["ROEJQ"]) }
+            }
+        }
+        return (pe, pb, roe)
+    }
+
+    /// 个股估值字段：PE(TTM)/PB/ROE（ETF 无个股基本面，如实返回 nil）
     static func valuation(for stock: StockRef) async -> (pe: Double?, pb: Double?, roe: Double?) {
-        let u = "https://push2.eastmoney.com/api/qt/stock/get?secid=\(stock.secid)&fields=f162,f167,f173"
-        guard let root = await json(u), let data = root["data"] as? [String: Any] else {
+        guard !isETFCode(stock.code), let secu = secucode(for: stock.code) else {
             return (nil, nil, nil)
         }
-        return (num(data["f162"]), num(data["f167"]), num(data["f173"]))
+        let vRows = await datacenterRows(
+            reportName: "RPT_VALUEANALYSIS_DET",
+            columns: "SECURITY_CODE,TRADE_DATE,PE_TTM,PB_MRQ",
+            filter: "(SECURITY_CODE=\"\(stock.code)\")",
+            sortColumns: "TRADE_DATE", pageSize: 1) ?? []
+        let fRows = await datacenterRows(
+            reportName: "RPT_F10_FINANCE_MAINFINADATA",
+            columns: "SECUCODE,REPORT_DATE,REPORT_TYPE,ROEJQ",
+            filter: "(SECUCODE=\"\(secu)\")",
+            sortColumns: "REPORT_DATE", pageSize: 12) ?? []
+        return parseFundamentals(valuationRows: vRows, financeRows: fRows,
+                                 code: stock.code, secucode: secu)
     }
 
-    /// 自选公告（东财）
-    static func announcements(for stock: StockRef) async -> [NewsItem] {
-        let u = "https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=10&page_index=1&ann_type=A&client_source=web&stock_list=\(stock.code)"
-        guard let root = await json(u), let data = root["data"] as? [String: Any],
-              let list = data["list"] as? [[String: Any]] else { return [] }
-        return list.compactMap { item in
-            guard let title = item["title"] as? String else { return nil }
-            return NewsItem(title: title, time: String(((item["notice_date"] as? String) ?? "").prefix(10)))
+    // MARK: 公告 / 解禁 / 搜索（东财专题）
+
+    static func parseAnnouncementRows(_ rows: [[String: Any]]) -> [NewsItem] {
+        rows.compactMap { item in
+            let title = str(item["title"])
+            guard !title.isEmpty else { return nil }
+            return NewsItem(title: title,
+                            time: String(str(item["notice_date"]).prefix(10)))
         }
     }
 
-    /// 未来解禁（自选优先展示由界面过滤；这里取全市场近期大额）
-    static func liftCalendar(days: Int = 30) async -> [CalendarItem] {
-        let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"
-        let today = fmt.string(from: Date())
-        let u = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_LIFT_STAGE&columns=SECURITY_CODE,SECURITY_NAME_ABBR,FREE_DATE,LIFT_MARKET_CAP&pageSize=200&sortColumns=FREE_DATE,LIFT_MARKET_CAP&sortTypes=1,-1&filter=(FREE_DATE%3E%3D%27\(today)%27)"
-        guard let root = await json(u), let result = root["result"] as? [String: Any],
-              let rows = result["data"] as? [[String: Any]] else { return [] }
+    /// 自选公告（东财专题）；失败返回 nil，与「暂无公告」区分。
+    static func announcements(for stock: StockRef) async -> [NewsItem]? {
+        var comps = URLComponents()
+        comps.scheme = "https"
+        comps.host = "np-anotice-stock.eastmoney.com"
+        comps.path = "/api/security/ann"
+        comps.queryItems = [
+            URLQueryItem(name: "sr", value: "-1"),
+            URLQueryItem(name: "page_size", value: "10"),
+            URLQueryItem(name: "page_index", value: "1"),
+            URLQueryItem(name: "ann_type", value: "A"),
+            URLQueryItem(name: "client_source", value: "web"),
+            URLQueryItem(name: "stock_list", value: stock.code),
+        ]
+        guard let url = comps.url,
+              let root = await json(url.absoluteString,
+                                    referer: "https://data.eastmoney.com/"),
+              let data = root["data"] as? [String: Any],
+              let list = data["list"] as? [[String: Any]] else { return nil }
+        return parseAnnouncementRows(list)
+    }
+
+    static func parseLiftRows(_ rows: [[String: Any]]) -> [CalendarItem] {
         var seen = Set<String>()
         var out: [CalendarItem] = []
-        for r in rows {
-            let date = String(((r["FREE_DATE"] as? String) ?? "").prefix(10))
-            guard !seen.contains(date) else { continue }
+        for r in rows.sorted(by: { str($0["FREE_DATE"]) < str($1["FREE_DATE"]) }) {
+            let date = String(str(r["FREE_DATE"]).prefix(10))
+            guard date.count == 10, !seen.contains(date) else { continue }
             seen.insert(date)
-            let name = r["SECURITY_NAME_ABBR"] as? String ?? ""
+            let name = str(r["SECURITY_NAME_ABBR"])
             let capWan = num(r["LIFT_MARKET_CAP"]) ?? 0   // 万元
-            out.append(CalendarItem(date: date,
-                                    title: "解禁：\(name)等，市值约\(String(format: "%.0f", capWan / 10000))亿",
-                                    kind: "解禁"))
+            out.append(CalendarItem(
+                date: date,
+                title: "解禁：\(name)等，市值约\(String(format: "%.0f", capWan / 10000))亿（东财专题）",
+                kind: "解禁"))
             if out.count >= 10 { break }
         }
         return out
     }
 
-    /// 按名称搜股票（东财公开搜索接口）：截图只有名称时反查代码。查不到返回 nil。
+    /// 未来解禁（东财数据中心专题）；失败返回 nil。
+    static func liftCalendar(days: Int = 30) async -> [CalendarItem]? {
+        let today = beijingDayString(format: "yyyy-MM-dd")
+        guard let rows = await datacenterRows(
+            reportName: "RPT_LIFT_STAGE",
+            columns: "SECURITY_CODE,SECURITY_NAME_ABBR,FREE_DATE,LIFT_MARKET_CAP",
+            filter: "(FREE_DATE>='\(today)')",
+            sortColumns: "FREE_DATE,LIFT_MARKET_CAP", sortTypes: "1,-1",
+            pageSize: 200) else { return nil }
+        return parseLiftRows(rows)
+    }
+
+    /// 按名称搜股票（东财专题搜索）：截图只有名称时反查代码。查不到/失败返回 nil。
     static func searchStock(_ keyword: String) async -> StockRef? {
-        let kw = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        let u = "https://searchapi.eastmoney.com/api/suggest/get?input=\(kw)&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=8"
-        guard let root = await json(u),
+        var comps = URLComponents()
+        comps.scheme = "https"
+        comps.host = "searchapi.eastmoney.com"
+        comps.path = "/api/suggest/get"
+        comps.queryItems = [
+            URLQueryItem(name: "input", value: keyword),
+            URLQueryItem(name: "type", value: "14"),
+            URLQueryItem(name: "count", value: "8"),
+        ]
+        guard let url = comps.url,
+              let root = await json(url.absoluteString,
+                                    referer: "https://quote.eastmoney.com/"),
               let table = root["QuotationCodeTable"] as? [String: Any],
               let rows = table["Data"] as? [[String: Any]] else { return nil }
         let valid = rows.compactMap { r -> StockRef? in
-            guard let code = r["Code"] as? String, WatchlistOCR.isValidCode(code),
-                  let name = r["Name"] as? String, !name.isEmpty else { return nil }
+            let code = str(r["Code"]), name = str(r["Name"])
+            guard WatchlistOCR.isValidCode(code), !name.isEmpty else { return nil }
+            // 只认 A股与场内基金，港股/美股/三板不进自选口径（同空间搜索过滤）
+            if let classify = r["Classify"] as? String,
+               classify != "AStock" && classify != "Fund" { return nil }
             return StockRef(code: code, name: name)
         }
-        // 名称完全一致的优先，其次名称包含关键词的第一个
         return valid.first { $0.name == keyword }
             ?? valid.first { $0.name.contains(keyword) || keyword.contains($0.name) }
     }
 
-    /// 重要日历：按惯例窗口生成（标预计），不编造具体数值
-    static func macroCalendar() -> [CalendarItem] {
+    /// 重要日历：按惯例窗口生成（标预计，北京时间），不编造具体数值
+    static func macroCalendar(now: Date = Date()) -> [CalendarItem] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let fmt = beijingFormatter("yyyy-MM-dd")
+        var seen = Set<String>()
         var items: [CalendarItem] = []
-        let cal = Calendar.current
-        let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"
+        func add(_ date: String, _ title: String, _ kind: String) {
+            let key = date + title
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            items.append(CalendarItem(date: date, title: title, kind: kind))
+        }
         for offset in 0..<45 {
-            guard let day = cal.date(byAdding: .day, value: offset, to: Date()) else { continue }
+            guard let day = cal.date(byAdding: .day, value: offset, to: now) else { continue }
             let d = cal.component(.day, from: day)
             let wd = cal.component(.weekday, from: day)   // 1=周日
             let s = fmt.string(from: day)
-            if d == 9 || d == 10 { items.append(CalendarItem(date: s, title: "预计公布 CPI/PPI（惯例窗口）", kind: "数据")) }
-            if d == 20 { items.append(CalendarItem(date: s, title: "LPR 报价日", kind: "数据")) }
-            if d >= 1 && d <= 7 && wd == 6 { items.append(CalendarItem(date: s, title: "预计美国非农就业（惯例窗口）", kind: "海外")) }
-            if d >= 10 && d <= 14 && wd == 4 { items.append(CalendarItem(date: s, title: "预计美国 CPI（惯例窗口）", kind: "海外")) }
+            if d == 9 { add(s, "预计公布 CPI/PPI（惯例窗口，以官方公告为准）", "数据") }
+            if d == 20 { add(s, "LPR 报价日（节假日顺延，以央行公告为准）", "数据") }
+            if d >= 1 && d <= 7 && wd == 6 { add(s, "预计美国非农就业（惯例窗口）", "海外") }
+            if d >= 10 && d <= 14 && wd == 4 { add(s, "预计美国 CPI（惯例窗口）", "海外") }
         }
         return items
     }

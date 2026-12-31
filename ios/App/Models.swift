@@ -158,7 +158,8 @@ struct ReminderItem: Codable, Identifiable {
 struct BoardItem: Identifiable {
     var name: String
     var changePct: Double
-    var inflow: Double      // 主力净流入（元）
+    var amountYi: Double? = nil   // 板块成交额（亿，新浪专题；不是主力净流入）
+    var leader: String = ""       // 领涨股名称（新浪专题）
     var id: String { name }
 }
 
@@ -192,12 +193,13 @@ struct HealthCheck {
 }
 
 struct MarketMood {
-    var turnoverYi: Double? = nil     // 两市成交额（亿）
-    var upCount: Int? = nil
-    var downCount: Int? = nil
-    var limitUp: Int? = nil
+    var turnoverYi: Double? = nil     // 两市成交额（亿，新浪专题）
+    var limitUp: Int? = nil           // 涨停家数（东财 push2ex 专题）
     var limitDown: Int? = nil
-    var marginYi: Double? = nil       // 融资余额（亿）
+    var poolDate: String = ""         // 涨跌停池数据日期
+    var marginYi: Double? = nil       // 融资余额（亿，东财数据中心专题）
     var marginDate: String = ""
     var northNote: String = ""
+    var sourceNote: String = ""       // 实际来源标注
+    var problemNote: String? = nil    // 哪几项暂取不到，如实上报不静默
 }
