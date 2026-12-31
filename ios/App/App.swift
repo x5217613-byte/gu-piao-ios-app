@@ -657,8 +657,11 @@ final class AppViewModel: ObservableObject {
         guard let quote = quotes[stock.id], quote.price > 0 else { return "先刷新行情" }
         if !DataFreshness.canTrigger(quote, now: now) {
             _ = commitLedger { state in
-                state.safety[accountId]?.pauseReason = "行情异常：\(stock.id)"
-                state.safety[accountId]?.pausedAt = state.safety[accountId]?.pausedAt ?? now
+                if var safety = state.safety[accountId] {
+                    safety.pauseReason = "行情异常：\(stock.id)"
+                    safety.pausedAt = safety.pausedAt ?? now
+                    state.safety[accountId] = safety
+                }
             }
             return "行情不可触发（\(DataFreshness.triggerProblem(quote, now: now) ?? "已过期")，截至 \(DataFreshness.timeText(quote.quoteTime))），暂停模拟成交，先刷新行情"
         }
