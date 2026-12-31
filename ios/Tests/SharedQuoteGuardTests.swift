@@ -44,6 +44,7 @@ final class SharedQuoteGuardTests: XCTestCase {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        XCTAssertEqual(fixtures.count, 22)
         for f in fixtures {
             let now = try XCTUnwrap(formatter.date(from: f.now))
             func quote(_ r: Raw?, source: String) -> Quote? {
@@ -59,6 +60,7 @@ final class SharedQuoteGuardTests: XCTestCase {
                                           tencent: quote(f.tencent, source: "腾讯"),
                                           sina: quote(f.sina, source: "新浪"),
                                           eastmoneyDiagnostic: nil, now: now)
+            print("SHARED_FIXTURE \(f.id) display=\(QuoteValidation.canDisplay(q, now: now)) trigger=\(QuoteValidation.canTrigger(q, now: now))")
             XCTAssertEqual(QuoteValidation.canDisplay(q, now: now), f.display, f.id)
             XCTAssertEqual(QuoteValidation.canTrigger(q, now: now), f.trigger, f.id)
             if f.id.contains("conflict") {
