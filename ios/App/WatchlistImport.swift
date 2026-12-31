@@ -230,10 +230,10 @@ Text("已在自选").font(.caption).foregroundStyle(t.dim)
 Button {
 importSelected()
 } label: {
-Text(selectedCount > 0? "导入选中的 \(selectedCount) 只": "没有可导入的")
+Text(selectedCount > 0 ? "导入选中的 \(selectedCount) 只" : "没有可导入的")
 .font(.body.bold()).foregroundStyle(t.onAccent)
 .frame(maxWidth:.infinity).padding(.vertical, 13)
-.background(selectedCount > 0? t.accent: t.dim.opacity(0.4))
+.background(selectedCount > 0 ? t.accent : t.dim.opacity(0.4))
 .clipShape(RoundedRectangle(cornerRadius: 12))
 }
 .disabled(selectedCount == 0)
