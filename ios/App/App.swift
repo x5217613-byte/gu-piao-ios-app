@@ -1969,6 +1969,8 @@ struct MoreView: View {
     }
 }
 
+/// 消息面入口页：只放直达入口，不再把国际/快讯等内容堆在一页往下翻。
+/// 公告/资金面/板块/龙虎榜/重要日历/国际/快讯各自一页，点哪个看哪个。
 struct NewsView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
@@ -1976,25 +1978,42 @@ struct NewsView: View {
         let t = AppTheme.current(raw)
         PageScroll {
             SpaceCard {
-                CardTitle(title: "消息面", sub: "只翻译，不预测")
+                CardTitle(title: "消息面", sub: "只翻译，不预测 · 点一项看一项")
                 VStack(spacing: 0) {
-                    NavigationLink { MoodView() } label: {
-                        IconRow(icon: "banknote", title: "资金面与情绪", sub: "成交额 · 涨跌家数 · 融资")
-                    }.buttonStyle(.plain)
+                    entry(icon: "doc.text", title: "自选公告", sub: "大白话解读 · 原文链接") { AnnouncementsView() }
                     Divider().overlay(t.border)
-                    NavigationLink { BoardsView() } label: {
-                        IconRow(icon: "square.grid.2x2", title: "板块轮动", sub: "涨幅靠前与跌幅靠前")
-                    }.buttonStyle(.plain)
+                    entry(icon: "banknote", title: "资金面与情绪", sub: "成交额 · 涨跌家数 · 融资") { MoodView() }
                     Divider().overlay(t.border)
-                    NavigationLink { BillboardView() } label: {
-                        IconRow(icon: "list.number", title: "龙虎榜", sub: "净买入靠前")
-                    }.buttonStyle(.plain)
+                    entry(icon: "square.grid.2x2", title: "板块轮动", sub: "涨幅靠前与跌幅靠前") { BoardsView() }
                     Divider().overlay(t.border)
-                    NavigationLink { CalendarView() } label: {
-                        IconRow(icon: "calendar", title: "重要日历", sub: "数据 · 议息 · 解禁")
-                    }.buttonStyle(.plain)
+                    entry(icon: "list.number", title: "龙虎榜", sub: "净买入靠前") { BillboardView() }
+                    Divider().overlay(t.border)
+                    entry(icon: "calendar", title: "重要日历", sub: "数据 · 议息 · 解禁") { CalendarView() }
+                    Divider().overlay(t.border)
+                    entry(icon: "globe", title: "国际市场", sub: "美股 · 恒生 · 汇率商品") { IntlView() }
+                    Divider().overlay(t.border)
+                    entry(icon: "bolt", title: "财经快讯", sub: "东财专题（延迟）") { FlashNewsView() }
                 }
             }
+        }
+        .navigationTitle("消息面")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    private func entry<Dest: View>(icon: String, title: String, sub: String,
+                                   @ViewBuilder dest: @escaping () -> Dest) -> some View {
+        NavigationLink { dest() } label: {
+            IconRow(icon: icon, title: title, sub: sub)
+        }.buttonStyle(.plain)
+    }
+}
+
+/// 国际市场单独一页（原堆在消息面入口页下方）
+struct IntlView: View {
+    @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    var body: some View {
+        let t = AppTheme.current(raw)
+        PageScroll {
             SpaceCard {
                 CardTitle(title: "国际市场", sub: "新浪专题（延迟）· 抓取于 \(DataFreshness.timeText(vm.indices.first?.fetchedAt))")
                 if let note = vm.indicesNote {
@@ -2015,6 +2034,21 @@ struct NewsView: View {
                     .frame(minHeight: 52)
                 }
             }
+        }
+        .navigationTitle("国际市场")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await vm.refresh() }
+        .task { if vm.indices.isEmpty { await vm.refresh() } }
+    }
+}
+
+/// 财经快讯单独一页（原堆在消息面入口页下方）
+struct FlashNewsView: View {
+    @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    var body: some View {
+        let t = AppTheme.current(raw)
+        PageScroll {
             SpaceCard {
                 CardTitle(title: "财经快讯", sub: "东财专题（延迟）")
                 if let note = vm.newsNote {
@@ -2029,8 +2063,71 @@ struct NewsView: View {
                 }
             }
         }
-        .navigationTitle("消息面")
+        .navigationTitle("财经快讯")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await vm.refresh() }
+        .task { if vm.news.isEmpty { await vm.refresh() } }
+    }
+}
+
+/// 自选公告单独一页：汇总自选 A 股公告（港股暂无数据源如实标注），
+/// 复用个股页 AnnouncementRow 大白话解读；失败保留上次并标注，不清空。
+struct AnnouncementsView: View {
+    @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @State private var items: [(stock: StockRef, item: NewsItem)] = []
+    @State private var note: String? = nil
+    @State private var loading = false
+    var body: some View {
+        let t = AppTheme.current(raw)
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "自选公告", sub: "只翻译事实，不预测 · 点开看解读")
+                if let note {
+                    Text(note).font(.caption).foregroundStyle(Color.warningGPT)
+                }
+                if loading && items.isEmpty {
+                    Text("正在查自选公告…").foregroundStyle(t.dim)
+                } else if items.isEmpty && note == nil {
+                    Text("暂时没有查到自选股公告，下拉刷新").foregroundStyle(t.dim)
+                }
+                ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(pair.stock.name)（\(pair.stock.code)）")
+                            .font(.subheadline.weight(.semibold))
+                        AnnouncementRow(item: pair.item, stockName: pair.stock.name)
+                    }
+                    .padding(.vertical, 4)
+                    Divider().overlay(t.border)
+                }
+                if vm.watchlist.contains(where: { $0.market == .hk }) {
+                    Text("港股公告暂无数据源接入，不拿 A 股公告冒充；重要事项请查港交所披露易原文。")
+                        .font(.caption).foregroundStyle(t.dim)
+                }
+            }
+        }
+        .navigationTitle("自选公告")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task { if items.isEmpty { await load() } }
+    }
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        var collected: [(stock: StockRef, item: NewsItem)] = []
+        var failed = false
+        for stock in vm.watchlist where stock.market != .hk {
+            if let anns = await QuoteService.announcements(for: stock) {
+                collected.append(contentsOf: anns.prefix(5).map { (stock: stock, item: $0) })
+            } else {
+                failed = true
+            }
+        }
+        if collected.isEmpty && failed {
+            note = items.isEmpty ? "公告拉取失败，下拉重试" : "公告本次更新失败，显示上次数据"
+            return
+        }
+        items = collected.sorted { $0.item.time > $1.item.time }
+        note = failed ? "部分自选公告本次没拉到，下面是已拉到的" : nil
     }
 }
