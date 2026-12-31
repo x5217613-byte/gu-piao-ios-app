@@ -1,0 +1,488 @@
+[
+  {
+    "id": "lag-179",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:57:01"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:57:01"
+    },
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "lag-180",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:57:00"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:57:00"
+    },
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "lag-181",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:56:59"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:56:59"
+    },
+    "display": true,
+    "trigger": false
+  },
+  {
+    "id": "lag-900",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:45:00"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:45:00"
+    },
+    "display": true,
+    "trigger": false
+  },
+  {
+    "id": "lag-901",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:44:59"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:44:59"
+    },
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "prev-conflict",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 98,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "suspended-conflict",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 99,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 0,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "missing-ohlc",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": null,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "ohlc-inverted",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 98,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "future-9-120",
+    "now": "2026-12-31 09:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:02:00"
+    },
+    "sina": null,
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "future-9-121",
+    "now": "2026-12-31 09:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "09:02:01"
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "future-10-120",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:02:00"
+    },
+    "sina": null,
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "future-10-121",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:02:01"
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "future-12-120",
+    "now": "2026-12-31 12:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "12:02:00"
+    },
+    "sina": null,
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "future-12-121",
+    "now": "2026-12-31 12:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "12:02:01"
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "future-15-120",
+    "now": "2026-12-31 15:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "15:02:00"
+    },
+    "sina": null,
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "future-15-121",
+    "now": "2026-12-31 15:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "15:02:01"
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "future-20-120",
+    "now": "2026-12-31 20:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "20:02:00"
+    },
+    "sina": null,
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "future-20-121",
+    "now": "2026-12-31 20:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "20:02:01"
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "unknown-time",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": ""
+    },
+    "sina": null,
+    "display": false,
+    "trigger": false
+  },
+  {
+    "id": "tolerance-100.1",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100.1,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "display": true,
+    "trigger": true
+  },
+  {
+    "id": "tolerance-100.101",
+    "now": "2026-12-31 10:00:00",
+    "tencent": {
+      "code": "510300",
+      "price": 100,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "sina": {
+      "code": "510300",
+      "price": 100.101,
+      "prevClose": 99,
+      "open": 99.5,
+      "high": 101,
+      "low": 99,
+      "volume": 1000,
+      "quoteDate": "2026-12-31",
+      "quoteTime": "10:00:00"
+    },
+    "display": false,
+    "trigger": false
+  }
+]

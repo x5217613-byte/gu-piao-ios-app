@@ -1142,7 +1142,7 @@ struct HomeView: View {
         let pnl = total - principal
         var input = TodayDigestInput()
         input.marketNote = vm.marketNote
-        if let q = vm.quotes["A:510300"] {
+        if let q = vm.quotes["A:510300"], DataFreshness.canDisplay(q) {
             input.index510300Text = "510300 现价 \(String(format: "%.3f", q.price))（\(pctText(q.changePct))，延迟行情，截至 \(DataFreshness.timeText(q.quoteTime))）。"
         }
         input.turnoverYi = vm.mood.turnoverYi
@@ -1216,7 +1216,7 @@ struct SignalRow: View {
                         .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                 }
                 Spacer(minLength: 8)
-                if let q = vm.quotes[sig.stock.id] {
+                if let q = vm.quotes[sig.stock.id], DataFreshness.canDisplay(q) {
                     VStack(alignment: .trailing, spacing: 4) {
                         Text(String(format: q.price < 10 ? "%.3f" : "%.2f", q.price))
                             .font(.system(size: 20, weight: .semibold).monospacedDigit())
@@ -1708,7 +1708,7 @@ struct PaperView: View {
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
                                         Spacer(minLength: 8)
-                                        if let q = vm.quotes[pos.id] {
+                                        if let q = vm.quotes[pos.id], DataFreshness.canDisplay(q) {
                                             VStack(alignment: .trailing, spacing: 2) {
                                                 Text("市值").font(UIStyle.metaFont).foregroundStyle(t.dim)
                                                 Text(moneyText(q.price * Double(pos.shares)))
@@ -1868,7 +1868,7 @@ struct TradeSheet: View {
                 } else {
                     Stepper("手数：\(lots) 手（\(lots * (vm.confirmedLotSize(for: stock) ?? 100))股）", value: $lots, in: 1...100)
                 }
-                if let q = vm.quotes[stock.id] {
+                if let q = vm.quotes[stock.id], DataFreshness.canDisplay(q) {
                     Text("现价 \(String(format: "%.3f", q.price))\(stock.market.currencyName)（\(q.source) · \(q.crossNote)，行情截至 \(DataFreshness.timeText(q.quoteTime))，延迟行情），约 \(currencyText(q.price * Double(lots * (vm.confirmedLotSize(for: stock) ?? MarketRules.lotSize(market: stock.market))), market: stock.market))，买入费用约 \(currencyText(AppViewModel.tradeFee(amount: q.price * Double(lots * (vm.confirmedLotSize(for: stock) ?? MarketRules.lotSize(market: stock.market))), buy: true, stock: stock), market: stock.market))、卖出费用约 \(currencyText(AppViewModel.tradeFee(amount: q.price * Double(lots * (vm.confirmedLotSize(for: stock) ?? MarketRules.lotSize(market: stock.market))), buy: false, stock: stock), market: stock.market))（\(MarketRules.feeNote(market: stock.market))）。模拟按此价成交，真实市场未必能以此价成交。\(stock.market == .hk ? "港股持仓按港币名义值计入账户，未做汇率换算。" : "")")
                         .font(.caption).foregroundStyle(.secondary)
                 }

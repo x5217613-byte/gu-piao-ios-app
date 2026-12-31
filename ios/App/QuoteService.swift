@@ -150,6 +150,8 @@ enum QuoteService {
             let pct = prev > 0 ? (price - prev) / prev * 100 : (Double(f[32]) ?? 0)
             let qt = fmtA.date(from: f[30]) ?? fmtHK.date(from: f[30]) ?? fmtHK2.date(from: f[30])
             var q = Quote(code: stock.code, name: f[1], price: price, changePct: pct,
+                          open: Double(f[5]), high: f.count > 33 ? Double(f[33]) : nil,
+                          low: f.count > 34 ? Double(f[34]) : nil,
                           prevClose: prev, volume: Double(f[6]),
                           quoteTime: qt, fetchedAt: now, source: "腾讯")
             q.market = stock.market
@@ -207,6 +209,7 @@ enum QuoteService {
                 let qt = (datePart != nil && timePart != nil)
                     ? fmt.date(from: "\(datePart!) \(timePart!)") : nil
                 var q = Quote(code: stock.code, name: f[1], price: price, changePct: pct,
+                              open: Double(f[2]), high: Double(f[4]), low: Double(f[5]),
                               prevClose: prev, volume: Double(f[12]),
                               quoteTime: qt, fetchedAt: now, source: "新浪")
                 q.market = .hk
@@ -219,6 +222,7 @@ enum QuoteService {
                 guard price > 0 else { continue }
                 let pct = prev > 0 ? (price - prev) / prev * 100 : 0
                 out[stock.id] = Quote(code: stock.code, name: f[0], price: price, changePct: pct,
+                                      open: Double(f[1]), high: Double(f[4]), low: Double(f[5]),
                                       prevClose: prev, volume: Double(f[8]),
                                       quoteTime: fmt.date(from: "\(f[30]) \(f[31])"),
                                       fetchedAt: now, source: "新浪")

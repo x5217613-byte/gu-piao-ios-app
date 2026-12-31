@@ -26,6 +26,7 @@ final class QuoteValidationBoundaryTests: XCTestCase {
                       prevClose: prevClose ?? price, volume: volume,
                       quoteTime: time.map { bj($0) }, fetchedAt: bj("2026-12-31 10:00:00"),
                       source: source)
+        q.open = price; q.high = price; q.low = price
         q.fromCache = fromCache
         return q
     }
@@ -185,7 +186,7 @@ final class QuoteValidationBoundaryTests: XCTestCase {
         var trustedCache = cached
         trustedCache.trusted = true   // 上次刷新时可信，留存后也不得触发
         XCTAssertFalse(QuoteValidation.canTrigger(trustedCache, now: now10))
-        XCTAssertTrue(QuoteValidation.canDisplay(trustedCache, now: now10)) // 缓存可展示为参考，但不可触发
+        XCTAssertFalse(QuoteValidation.canDisplay(trustedCache, now: now10)) // 缓存只可进入独立参考区
         // 缓存腾讯 + 新浪缺失：不算单源
         let q = QuoteValidation.merge(stock: stock, tencent: cached, sina: nil,
                                       eastmoneyDiagnostic: nil, now: now10)!
@@ -236,9 +237,9 @@ final class QuoteValidationBoundaryTests: XCTestCase {
         XCTAssertNil(QuoteValidation.timeProblem(quoteTime: bj("2026-12-31 15:00:00"), now: saturday))
         XCTAssertNotNil(QuoteValidation.timeProblem(quoteTime: nil, now: saturday))
         XCTAssertNotNil(QuoteValidation.timeProblem(quoteTime: bj("2026-12-20 15:00:00"), now: saturday))
-        // 未来恰好10分钟不拦，超过1秒拦（任何时段）
-        XCTAssertNil(QuoteValidation.timeProblem(quoteTime: bj("2027-01-02 10:10:00"), now: saturday))
-        XCTAssertNotNil(QuoteValidation.timeProblem(quoteTime: bj("2027-01-02 10:10:01"), now: saturday))
+        // 未来恰好2分钟不拦，超过1秒拦（任何时段）
+        XCTAssertNil(QuoteValidation.timeProblem(quoteTime: bj("2027-01-02 10:02:00"), now: saturday))
+        XCTAssertNotNil(QuoteValidation.timeProblem(quoteTime: bj("2027-01-02 10:02:01"), now: saturday))
     }
 
     func testSuspensionBlocksInEveryPhase() {

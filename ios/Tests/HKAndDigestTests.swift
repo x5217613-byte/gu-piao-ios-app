@@ -21,6 +21,7 @@ final class HKAndDigestTests: XCTestCase {
                       changePct: (price - prev) / prev * 100,
                       prevClose: prev, volume: 1_000_000,
                       quoteTime: bj(time), fetchedAt: bj(time), source: source)
+        q.open = price; q.high = price; q.low = price
         q.market = .hk
         return q
     }

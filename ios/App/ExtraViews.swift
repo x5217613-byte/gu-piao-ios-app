@@ -62,6 +62,14 @@ struct StockDetailView: View {
                     Text("暂无行情，下拉刷新").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                 }
             }
+            if let q = vm.quotes[stock.id], !q.referenceQuotes.isEmpty {
+                SpaceCard {
+                    Text("来源参考值（不可成交，不取平均）").font(.headline)
+                    ForEach(Array(q.referenceQuotes.enumerated()), id: \.offset) { _, ref in
+                        Text("\(ref.source)：\(QuoteValidation.priceText(ref.price)) · \(DataFreshness.timeText(ref.time))")
+                    }
+                }
+            }
             // 结论信息条：一句规则描述+局限
             HStack(spacing: 12) {
                 Image(systemName: "info.circle").font(.system(size: 22)).foregroundStyle(t.accent)

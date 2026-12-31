@@ -198,12 +198,23 @@ struct HKFeeBreakdown {
     var summary: String { lines.joined(separator: "；") }
 }
 
+struct QuoteReference {
+    var source: String
+    var price: Double
+    var time: Date?
+}
+
 struct Quote: Identifiable {
     var code: String
     var name: String
     var price: Double
     var changePct: Double
     /// 昨收（全校验用：缺失/异常或涨跌幅与昨收对不上都不可触发）
+    var open: Double? = nil
+    var high: Double? = nil
+    var low: Double? = nil
+    var referenceQuotes: [QuoteReference] = []
+    var currentPriceValid: Bool = true
     var prevClose: Double? = nil
     /// 成交量（源站原始单位，腾讯手/新浪股，只判缺失与是否为0）：
     /// 为0即停牌/无成交，不可触发信号/模拟成交

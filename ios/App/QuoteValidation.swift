@@ -21,7 +21,7 @@ enum QuotePhase {
 ///   超过15分钟连展示新鲜度也不算（界面留作参考时须标过期/缓存）。
 ///   午休/开盘前只查日期（午休腾讯时间戳随服务器走）、收盘后5分钟同双门槛、
 ///   非交易时段停在最近收盘可展示但触发只认今日行情，沿用原时段口径；但时间未知、在未来超过
-///   10分钟、过旧超过10天、成交量为0（停牌/无成交）在任何时段都不可触发。
+///   2分钟、过旧超过10天、成交量为0（停牌/无成交）在任何时段都不可触发。
 enum QuoteValidation {
     /// 交易时段可展示的最大滞后（秒）：恰好15分钟可展示，超过不可。
     static let displayMaxLagSeconds: TimeInterval = 15 * 60
@@ -73,7 +73,10 @@ enum QuoteValidation {
                             use: FreshnessUse = .display,
                             market: StockMarket = .a) -> String? {
         guard let qt = quoteTime else { return "行情时间未知" }
-        if qt.timeIntervalSince(now) > 600 { return "行情时间在未来（超过10分钟）" }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        if calendar.startOfDay(for: qt) > calendar.startOfDay(for: now) { return "行情日期在未来" }
+        if qt.timeIntervalSince(now) > 120 { return "行情时间在未来（超过2分钟）" }
         if now.timeIntervalSince(qt) > 10 * 86400 { return "行情时间过旧（超过10天）" }
         switch phase(now: now, market: market) {
         case .closed:
@@ -121,18 +124,35 @@ enum QuoteValidation {
         if q.name.trimmingCharacters(in: .whitespaces).isEmpty { return "名称缺失" }
         if !q.price.isFinite || q.price <= 0 { return "现价缺失或异常" }
         guard let prev = q.prevClose, prev.isFinite, prev > 0 else { return "昨收缺失或异常" }
+        guard let open = q.open, let high = q.high, let low = q.low,
+              [open, high, low].allSatisfy({ $0.isFinite && $0 > 0 }) else {
+            return "OHLC缺失或异常"
+        }
+        if (low > min(open, q.price) && !pricesAgree(low, min(open, q.price))) ||
+           (high < max(open, q.price) && !pricesAgree(high, max(open, q.price))) {
+            return "OHLC不自洽"
+        }
         if !q.changePct.isFinite { return "涨跌幅异常" }
         let implied = (q.price - prev) / prev * 100
         if abs(q.changePct - implied) > 0.2 { return "涨跌幅与昨收对不上" }
         guard let volume = q.volume, volume.isFinite else { return "成交量缺失，无法确认未停牌" }
         if volume <= 0 { return "停牌/无成交量" }
+        if let qt = q.quoteTime, phase(now: now, market: q.market) == .lunch,
+           q.source == "新浪", beijingMinutes(qt) > (q.market == .hk ? 720 : 690) {
+            return "午休新浪时间晚于上午收盘"
+        }
         return timeProblem(quoteTime: q.quoteTime, now: now, use: use, market: q.market)
     }
 
-    /// 是否可按新鲜行情展示：交易时段滞后≤15分钟（不要求可信/可触发；
-    /// 双源冲突、缓存留存仍可展示为参考，但须带 crossNote 说明）。
+    /// 当前报价展示守卫；冲突、缓存及字段缺失只能进入独立参考区。
+    static func currentPrice(_ quote: Quote?, now: Date = Date()) -> Double? {
+        canDisplay(quote, now: now) ? quote?.price : nil
+    }
+
     static func canDisplay(_ quote: Quote?, now: Date = Date()) -> Bool {
-        guard let quote, quote.price.isFinite, quote.price > 0 else { return false }
+        guard let quote, quote.currentPriceValid, !quote.fromCache,
+              quote.price.isFinite, quote.price > 0,
+              problem(quote, now: now, use: .display) == nil else { return false }
         return timeProblem(quoteTime: quote.quoteTime, now: now, use: .display, market: quote.market) == nil
     }
 
@@ -146,6 +166,7 @@ enum QuoteValidation {
     /// 避免行情在刷新后变旧（>3分钟）时还只显示刷新时的「双源一致」。
     static func triggerProblem(_ quote: Quote?, now: Date = Date()) -> String? {
         guard let quote else { return "没拉到行情" }
+        if !quote.currentPriceValid { return quote.crossNote.isEmpty ? "当前报价不可用" : quote.crossNote }
         if !quote.trusted {
             return quote.crossNote.isEmpty ? "行情不可信" : quote.crossNote
         }
@@ -160,9 +181,9 @@ enum QuoteValidation {
         let tOK = tencent.map { problem($0, now: now, expectedCode: stock.code, use: .display, expectedMarket: stock.market) == nil } ?? false
         let sOK = sina.map { problem($0, now: now, expectedCode: stock.code, use: .display, expectedMarket: stock.market) == nil } ?? false
         if tOK && sOK, let t = tencent, let s = sina {
-            return !pricesAgree(t.price, s.price)
+            return !pricesAgree(t.price, s.price) || !pricesAgree(t.prevClose ?? 0, s.prevClose ?? 0)
         }
-        return !tOK && !sOK
+        return !tOK || !sOK
     }
 
     /// 合并双源（+可选东财诊断）为一条展示行情。先按展示口径（≤15分钟）
@@ -185,7 +206,29 @@ enum QuoteValidation {
                                         tencent: tencent, sina: sina, now: now)
         let displayOnly = "行情滞后超过3分钟（15分钟内可展示、不可触发），暂停信号和模拟成交"
 
+        func referenceOnly(_ raw: Quote, _ reason: String) -> Quote {
+            var q = adopted(raw, source: "腾讯+新浪", note: reason + diagnostic, trusted: false)
+            q.currentPriceValid = false
+            q.referenceQuotes = [tencent, sina].compactMap { $0 }.map {
+                QuoteReference(source: $0.source, price: $0.price, time: $0.quoteTime)
+            }
+            return q
+        }
+        func suspended(_ q: Quote?) -> Bool {
+            guard var q, !q.fromCache, q.volume == 0, let prev = q.prevClose,
+                  prev > 0, pricesAgree(q.price, prev) else { return false }
+            q.volume = 1; q.price = prev; q.changePct = 0
+            q.open = prev; q.high = prev; q.low = prev
+            return problem(q, now: now, expectedCode: stock.code, use: .display,
+                           expectedMarket: stock.market) == nil
+        }
+        if (tOK && suspended(sina)) || (sOK && suspended(tencent)), let raw = tencent ?? sina {
+            return referenceOnly(raw, "双源冲突：一源成交另一源停牌/无成交，暂停触发")
+        }
         if tOK, sOK, let t = tencent, let s = sina {
+            if let tp = t.prevClose, let sp = s.prevClose, !pricesAgree(tp, sp) {
+                return referenceOnly(t, "双源冲突：昨收不一致，暂停触发")
+            }
             if pricesAgree(t.price, s.price) {
                 // 双源一致：用腾讯价（同空间）；行情时间取较旧一条保守口径
                 //（午休腾讯时间戳随服务器走，取旧的新浪时间才不冒充成交时间）
@@ -197,11 +240,8 @@ enum QuoteValidation {
                                note: "双源一致（腾讯\(priceText(t.price)) · 新浪\(priceText(s.price))，价差在容忍\(priceText(tolerance(t.price, s.price)))\(stock.market.currencyName)内）" + (triggerOK ? "" : "；\(displayOnly)"),
                                trusted: triggerOK)
             }
-            let diff = abs(t.price - s.price)
             let newer = (t.quoteTime ?? .distantPast) >= (s.quoteTime ?? .distantPast) ? t : s
-            return adopted(newer, source: "腾讯+新浪",
-                           note: "双源冲突：腾讯\(priceText(t.price))/新浪\(priceText(s.price))，价差\(priceText(diff))\(stock.market.currencyName)超过容忍\(priceText(tolerance(t.price, s.price)))\(stock.market.currencyName)，不取平均，显示价仅供参考，暂停信号和模拟成交\(diagnostic)",
-                           trusted: false)
+            return referenceOnly(newer, "双源冲突：现价不一致，暂停触发")
         }
         if tOK, let t = tencent {
             let other = sina == nil ? "新浪无数据" : "新浪校验未过：\(sProblem ?? "未知原因")"
@@ -226,9 +266,7 @@ enum QuoteValidation {
         ].joined(separator: "；")
         if let raw = [tencent, sina].compactMap({ $0 })
             .max(by: { ($0.quoteTime ?? .distantPast) < ($1.quoteTime ?? .distantPast) }) {
-            return adopted(raw, source: tencent != nil && sina != nil ? "腾讯+新浪" : raw.source,
-                           note: "双源都不可用（\(reasons)），显示价仅供参考，暂停信号和模拟成交\(diagnostic)",
-                           trusted: false)
+            return referenceOnly(raw, "双源都不可用（\(reasons)），暂停触发")
         }
         if let e = eastmoneyDiagnostic, isSaneDiagnostic(e, stock: stock, now: now) {
             return adopted(e, source: "东财（第三源·仅诊断）",
@@ -243,6 +281,7 @@ enum QuoteValidation {
         q.source = source
         q.crossNote = note
         q.trusted = trusted
+        q.currentPriceValid = !source.contains("仅诊断") && problem(q, now: q.fetchedAt, use: .display) == nil
         return q
     }
 
@@ -266,7 +305,10 @@ enum QuoteValidation {
         guard !e.fromCache, e.code == stock.code, e.market == stock.market,
               e.price.isFinite, e.price > 0 else { return false }
         if let qt = e.quoteTime {
-            if qt.timeIntervalSince(now) > 600 { return false }
+            var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        if calendar.startOfDay(for: qt) > calendar.startOfDay(for: now) { return "行情日期在未来" }
+        if qt.timeIntervalSince(now) > 120 { return false }
             if now.timeIntervalSince(qt) > 10 * 86400 { return false }
         }
         return true

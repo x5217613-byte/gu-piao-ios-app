@@ -16,6 +16,7 @@ final class AppFixAndExtrasTests: XCTestCase {
                       changePct: 0, prevClose: price, volume: 1_000_000,
                       quoteTime: Date(), fetchedAt: Date(),
                       source: "腾讯+新浪", crossNote: "双源一致", trusted: true)
+        q.open = price; q.high = price; q.low = price
         q.market = .hk
         return q
     }
