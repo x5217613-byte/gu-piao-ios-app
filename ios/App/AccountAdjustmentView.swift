@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AccountAdjustmentView: View {
     @EnvironmentObject var vm: AppViewModel
@@ -9,11 +10,13 @@ struct AccountAdjustmentView: View {
     @State private var cash = ""
     @State private var plan: LedgerRestorePlan?
     @State private var message = ""
+    @State private var showFile = false
     var body: some View {
         Form {
             Text("仅记账持仓校准，不生成成交，不改本金，不猜测外部流入。旧独立持仓不会自动搬入。")
             Text("目标：\(vm.accounts.first { $0.id == accountID }?.name ?? "未知账户") · \(vm.accountSafety[accountID]?.currency ?? "币种待核对")")
             Section("1 资料：每行代码,股数,每股成本") {
+                Button("选择本地CSV文件") { showFile = true }
                 TextEditor(text: $csv).frame(minHeight: 100)
                 Button("解析并逐项核对") { parse() }
             }
@@ -52,6 +55,15 @@ struct AccountAdjustmentView: View {
             Text(message)
         }
         .navigationTitle("账户持仓校准")
+        .fileImporter(isPresented: $showFile, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            guard case .success(let url) = result else { message = "已取消，未写入"; return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), data.count <= 1048576,
+                  let text = String(data: data, encoding: .utf8) else { message = "文件无法读取；仅支持1MB内UTF-8模板CSV"; return }
+            csv = text; rows = []; plan = nil
+            message = "已读入本地文件，尚未写账；请解析并核对"
+        }
         .onChange(of: csv) { _ in plan = nil }
         .onChange(of: cashChoice) { _ in plan = nil }
         .onChange(of: cash) { _ in plan = nil }
@@ -62,6 +74,7 @@ struct AccountAdjustmentView: View {
         var parsed: [HoldingAdjustmentRow] = []
         for line in csv.split(whereSeparator: \.isNewline) {
             let fields = line.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            if fields == ["code", "shares", "cost"] || fields == ["代码", "股数", "成本"] { continue }
             guard fields.count == 3, StockCodeParser.isValid(code: fields[0], market: market),
                   let shares = Int(fields[1]), shares > 0, let cost = Double(fields[2]), cost.isFinite, cost > 0 else {
                 rows = []; message = "存在无效行，尚未写入"; return

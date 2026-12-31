@@ -3,6 +3,39 @@ import XCTest
 
 @MainActor
 final class LedgerWiringTests: XCTestCase {
+    func testSharedAdjustmentFixtures() throws {
+        struct Fixture: Decodable {
+            var id: String; var accountID: UUID; var code: String; var market: String; var currency: String
+            var cash: Double; var principal: Double; var oldShares: Int; var oldCost: Double
+            var shares: Int; var cost: Double; var action: String; var cashChoice: String
+            var newCash: Double?; var expectedCash: Double; var expectedShares: Int; var expectedCost: Double; var pause: String
+        }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("account-adjustment-fixtures.json")
+        let fixtures = try JSONDecoder().decode([Fixture].self, from: Data(contentsOf: url))
+        XCTAssertEqual(fixtures.count, 3)
+        for f in fixtures {
+            let (vm, directory, _) = try model()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let market: StockMarket = f.market == "CN" ? .a : .hk
+            XCTAssertTrue(vm.commitLedger { state in
+                state.accounts = [PaperAccount(id: f.accountID, name: "fixture", cash: f.cash, principal: f.principal,
+                    positions: [Position(code:f.code,name:"fixture",shares:f.oldShares,cost:f.oldCost,market:market)])]
+                state.safety = [f.accountID: AccountSafetyState(market:market,currency:f.currency,
+                    migration:.confirmed,pauseReason:f.pause,baselineAt:Date())]
+            })
+            let row = HoldingAdjustmentRow(position: Position(code:f.code,name:"fixture",shares:f.shares,cost:f.cost,market:market),action:f.action)
+            let plan = try vm.previewAdjustment(accountID:f.accountID,rows:[row],cashChoice:f.cashChoice,newCash:f.newCash)
+            let next = try JSONDecoder().decode(AccountStatePackage.self,from:plan.bytes)
+            XCTAssertEqual(next.accounts[0].cash,f.expectedCash,f.id)
+            XCTAssertEqual(next.accounts[0].principal,f.principal,f.id)
+            XCTAssertEqual(next.accounts[0].positions[0].shares,f.expectedShares,f.id)
+            XCTAssertEqual(next.accounts[0].positions[0].cost,f.expectedCost,f.id)
+            XCTAssertEqual(next.safety[f.accountID]?.pauseReason,f.pause,f.id)
+            XCTAssertTrue(next.accounts[0].trades.isEmpty,f.id)
+            print("ADJUSTMENT_FIXTURE \(f.id) cash=\(next.accounts[0].cash) shares=\(next.accounts[0].positions[0].shares) cost=\(next.accounts[0].positions[0].cost)")
+        }
+    }
+
     func testDiskFailureRollsBackAndTwoOwnersRejectStaleRevision() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

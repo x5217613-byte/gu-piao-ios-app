@@ -1,0 +1,5 @@
+[
+  {"id":"merge-keep","accountID":"11111111-1111-1111-1111-111111111111","code":"510300","market":"CN","currency":"CNY","cash":40000,"principal":100000,"oldShares":100,"oldCost":10,"shares":50,"cost":16,"action":"merge","cashChoice":"keep","newCash":null,"expectedCash":40000,"expectedShares":150,"expectedCost":12,"pause":"known-pause"},
+  {"id":"replace-keep","accountID":"11111111-1111-1111-1111-111111111111","code":"510300","market":"CN","currency":"CNY","cash":40000,"principal":100000,"oldShares":100,"oldCost":10,"shares":50,"cost":16,"action":"replace","cashChoice":"keep","newCash":null,"expectedCash":40000,"expectedShares":50,"expectedCost":16,"pause":"known-pause"},
+  {"id":"skip-explicit-cash","accountID":"11111111-1111-1111-1111-111111111111","code":"510300","market":"CN","currency":"CNY","cash":40000,"principal":100000,"oldShares":100,"oldCost":10,"shares":50,"cost":16,"action":"skip","cashChoice":"set","newCash":25000,"expectedCash":25000,"expectedShares":100,"expectedCost":10,"pause":"known-pause"}
+]
