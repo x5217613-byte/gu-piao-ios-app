@@ -6,8 +6,15 @@
       "iconURL": "https://raw.githubusercontent.com/x5217613-byte/gu-piao-ios-app/main/ios/App/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
       "localizedDescription": "独立App，数据存手机本地。本人研究试用、延迟数据，许可未确认；仅供研究学习，不构成投资建议。",
       "name": "股票量化",
-      "subtitle": "信号 · 自选 · 回测 · 模拟 · 消息面",
+      "subtitle": "信号 · 自选（含港股）· 回测 · 模拟 · 消息面",
       "versions": [
+        {
+          "date": "2026-12-31",
+          "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.5.0/GuPiao-unsigned.ipa",
+          "localizedDescription": "今日要点展开版（大盘原因/两市成交/涨跌家数/涨跌停/领涨板块/外围/自选信号原因/模拟每户/提醒/最近大事/来源时间）；港股全套（搜名称/00700/700.HK/HK00700、港币行情腾讯+新浪双源校验、K线、信号、回测、模拟，无涨跌停/T+0，每手按100股保守口径标注，费用估算标注，港股徽标HKD，旧备份默认A股不丢数据）；公告大白话解读（原文提取金额日期不编造、保留原文链接、重要公告进提醒，港股公告暂无如实标注）；趋势概率（历史类似样本后续5日涨跌占比/样本数/最大不利幅度/失效条件，样本不足或行情过期冲突不给概率）。仓位风险计算（详情内取整含费用，不作买卖建议）；失效提醒去重进提醒中心；交易复盘按信号/趋势分组胜率（旧流水标未记录）。持仓导入（截图本地OCR识别名称/代码/股数/成本，逐只核对勾选确认才导入、可手动增改删，分币种市值/占比/浮盈亏，不登券商不连真实账户，进备份）；AH溢价（内置可靠对应表，汇率新浪专题标注来源时间，拿不到汇率或对应不确定不显示）；自定义价格提醒（高于/低于目标价，行情新鲜且双源校验通过才触发进提醒中心，触发不重复、回另一侧重新布防，可关可删，进备份）。本人研究试用、延迟数据、许可未确认；不连真实账户、不自动下单、不构成投资建议。",
+          "minOSVersion": "16.0",
+          "version": "1.5.0"
+        },
         {
           "date": "2026-12-31",
           "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.4.2/GuPiao-unsigned.ipa",
