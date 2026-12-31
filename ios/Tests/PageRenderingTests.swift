@@ -44,6 +44,13 @@ final class PageRenderingTests: XCTestCase {
         vm.news = [NewsItem(title: "测试夹具快讯，不是真实消息", time: "测试来源时间", source: "测试夹具")]
         vm.calendar = [CalendarItem(date: "测试日期", title: "测试夹具事项", kind: "预计")]
         let context = AccountPageContext(accountID: id), stockContext = StockPageContext(stock: stock)
+        let adjustmentRows = [HoldingAdjustmentRow(position: Position(code: stock.code, name: stock.name, shares: 100, cost: 9, market: .a))]
+        let adjustmentPlan = try vm.previewAdjustment(accountID: id, rows: adjustmentRows, cashChoice: "keep", newCash: nil)
+        let backup = vm.makeBackup(theme: AppTheme.light.rawValue)
+        let restorePlan = try vm.previewRestore(backup, mode: "replace")
+        let closes = (0..<200).map { 10 + Double($0) * 0.01 + sin(Double($0) / 10) }
+        let backtest = try XCTUnwrap(Backtester.run(closes: closes, strategy: .dualMA))
+        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: nil, fetchedAt: now)
         let pages: [(String, AnyView, PrimaryTab)] = [
             ("02-watchlist", AnyView(WatchlistLandingPage()), .watch), ("03-search-add", AnyView(SearchWatchPage()), .watch),
             ("05-stock-overview", AnyView(StockDetailView(stock: stock)), .watch),
@@ -53,10 +60,18 @@ final class PageRenderingTests: XCTestCase {
             ("10-similar-history", AnyView(SimilarHistoryPage(context: stockContext)), .watch),
             ("11-stock-position-risk", AnyView(StockPositionRiskPage(context: stockContext)), .watch),
             ("12-board-lot", AnyView(BoardLotPage(context: StockPageContext(stock: StockRef(code: "00700", name: "测试夹具港股", market: .hk)))), .watch),
+            ("13-backtest-config", AnyView(BacktestView()), .backtest),
+            ("14-backtest-results", AnyView(BacktestResultPage(snapshot: snapshot)), .backtest),
             ("15-walk-forward", AnyView(RollingResearchPage(context: stockContext)), .backtest),
             ("16-accounts", AnyView(AccountListPage()), .paper), ("17-account-detail", AnyView(AccountDetailPage(context: context)), .paper),
             ("18-holdings", AnyView(AccountHoldingsPage(context: context)), .paper), ("19-ledger", AnyView(AccountLedgerPage(context: context)), .paper),
             ("20-trade-review", AnyView(AccountReviewPage(context: context, now: now)), .paper),
+            ("21-import-source", AnyView(AccountAdjustmentView(accountID: id)), .paper),
+            ("22-import-review", AnyView(AccountAdjustmentReviewPage(accountID: id, rows: .constant(adjustmentRows), cashChoice: .constant("keep"), cash: .constant(""), preview: {}, message: { "测试夹具：预览不写入" })), .paper),
+            ("23-import-confirm", AnyView(AccountAdjustmentConfirmPage(accountID: id, rows: adjustmentRows, cashChoice: "keep", plan: adjustmentPlan, confirm: {}, cancel: {})), .paper),
+            ("40-backup", AnyView(BackupView()), .more),
+            ("41-restore-preview", AnyView(RestorePreviewPage(payload: backup, plan: restorePlan, confirm: {}, cancel: {})), .more),
+            ("42-theme", AnyView(ThemePickerView()), .more),
             ("24-more", AnyView(MoreLandingPage()), .more), ("25-news-hub", AnyView(NewsHubPage()), .more),
             ("26-watch-announcements", AnyView(AnnouncementsView()), .more), ("27-money-sentiment", AnyView(MoodView()), .more),
             ("28-sector-rotation", AnyView(BoardsView()), .more), ("29-dragon-tiger", AnyView(BillboardView()), .more),
