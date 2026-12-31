@@ -91,7 +91,7 @@ s = s.replacingOccurrences(of: #"[0-9][0-9,\.]*%?"#, with: " ", options: .regula
 s = s.replacingOccurrences(of: #"[+\-—_·•:：/\\|()（）\[\]<>《》]"#, with: " ", options: .regularExpression)
 let parts = s.split(separator: " ").map(String.init)
 for p in parts {
-let cleaned = p.trimmingCharacters(in:.whitespaces)
+let cleaned = p.trimmingCharacters(in: .whitespaces)
 guard cleaned.count >= 2, cleaned.count <= 12 else { continue}
 guard !stopwords.contains(cleaned) else { continue}
 // 至少两个汉字，或 ETF 这类纯字母基金名不单独认（容易误认）
@@ -128,7 +128,7 @@ name = n; usedNameLines.insert(j); break
 let already = existing.contains(code)
 found.append(ImportCandidate(code: code,
 name: name ?? StockRef.infer(code: code).name,
-selected:!already, already: already))
+selected: !already, already: already))
 }
 }
 
@@ -138,7 +138,7 @@ let pairedNames = Set(found.map(\.name))
 for (i, line) in norm.enumerated() where !usedNameLines.contains(i) {
 guard !line.contains("%") else { continue}
 // 整行基本就是一个名称（可带少量数字后缀如 ETF 代码位已处理）
-let trimmed = line.trimmingCharacters(in:.whitespaces)
+let trimmed = line.trimmingCharacters(in: .whitespaces)
 guard trimmed.count >= 2, trimmed.count <= 12 else { continue}
 guard let n = nameIn(trimmed), n == trimmed.replacingOccurrences(of: " ", with: "") else { continue}
 guard !pairedNames.contains(n), !nameOnly.contains(n) else { continue}
@@ -274,7 +274,7 @@ if let ref = await QuoteService.searchStock(name) {
 guard !out.contains(where: { $0.code == ref.code}) else { continue}
 let already = existing.contains(ref.code)
 out.append(ImportCandidate(code: ref.code, name: ref.name,
-selected:!already, already: already))
+selected: !already, already: already))
 } else {
 unresolved += 1
 }

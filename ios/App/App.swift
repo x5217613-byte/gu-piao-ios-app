@@ -104,6 +104,40 @@ struct ThemePickerView: View {
     }
 }
 
+/// 数据可信：区分行情时间与抓取时间；交易时段内行情太旧判过期，过期不触发新信号/模拟成交
+enum DataFreshness {
+    static let sourceName = "东方财富免费公开行情（延迟，非逐笔）"
+
+    /// 北京时间是否在A股交易时段（周一至周五 9:30-11:30、13:00-15:00；节假日无法离线判断，按工作日近似）
+    static func inTradingHours(_ date: Date = Date()) -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let wd = cal.component(.weekday, from: date)
+        guard wd >= 2 && wd <= 6 else { return false }
+        let mins = cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date)
+        return (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900)
+    }
+
+    /// 交易时段内：行情时间距今超过5分钟算过期；行情时间未知也算不可靠。
+    /// 非交易时段：行情停在收盘是正常的，不判过期，但界面要标明数据截至时间。
+    static func isStale(quoteTime: Date?, now: Date = Date()) -> Bool {
+        guard inTradingHours(now) else { return false }
+        guard let qt = quoteTime else { return true }
+        return now.timeIntervalSince(qt) > 300
+    }
+
+    static func timeText(_ date: Date?) -> String {
+        guard let date else { return "未知" }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let f = DateFormatter()
+        f.calendar = cal
+        f.timeZone = cal.timeZone
+        f.dateFormat = cal.isDateInToday(date) ? "HH:mm:ss" : "MM-dd HH:mm"
+        return f.string(from: date)
+    }
+}
+
 @MainActor
 final class AppViewModel: ObservableObject {
     @Published var watchlist: [StockRef] = Store.load("watchlist", [
@@ -113,7 +147,9 @@ final class AppViewModel: ObservableObject {
     @Published var quotes: [String: Quote] = [:]
     @Published var indices: [Quote] = []
     @Published var news: [NewsItem] = []
-    @Published var updatedAt: Date? = nil
+    @Published var updatedAt: Date? = nil        // 最近一次成功抓取时间
+    @Published var quoteTime: Date? = nil        // 行情本身截至时间（自选里最旧一条，保守口径）
+    @Published var quotesStale: Bool = false     // 交易时段行情过期/未知/刷新失败
     @Published var errorText: String? = nil
     @Published var marketNote: String = ""
     @Published var signals: [SignalItem] = []
@@ -129,9 +165,26 @@ final class AppViewModel: ObservableObject {
         Store.save("accounts", accounts)
     }
 
+    /// 数据状态一句话：来源、数据截至、抓取时间、是否过期
+    var dataStatusText: String {
+        let trading = DataFreshness.inTradingHours()
+        var parts = ["来源：\(DataFreshness.sourceName)"]
+        parts.append("数据截至 \(DataFreshness.timeText(quoteTime))")
+        parts.append("抓取于 \(DataFreshness.timeText(updatedAt))")
+        if quotesStale {
+            parts.append("行情已过期：暂停新信号和模拟成交")
+        } else if trading {
+            parts.append("盘中前台约每分钟自动刷新")
+        } else {
+            parts.append("非交易时段，行情停在最近收盘")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     func refresh() async {
         do {
             let qs = try await QuoteService.quotes(for: watchlist)
+            guard !qs.isEmpty else { throw URLError(.badServerResponse) }
             for q in qs { quotes[q.code] = q }
             // 同步自选名称
             watchlist = watchlist.map { s in
@@ -140,8 +193,16 @@ final class AppViewModel: ObservableObject {
                 return s
             }
             updatedAt = Date(); errorText = nil
+            // 保守口径：以自选里最旧的行情时间为准；有股票没返回行情也算不可靠
+            let times = watchlist.compactMap { quotes[$0.code]?.quoteTime }
+            quoteTime = times.min()
+            let missing = watchlist.contains { quotes[$0.code] == nil }
+            quotesStale = missing || DataFreshness.isStale(quoteTime: quoteTime)
+            if missing { errorText = "有自选没拉到行情，显示上次数据" }
         } catch {
-            errorText = "行情刷新失败，显示上次数据"
+            // 失败不静默沿用旧值当新数据：明确标注，交易时段判过期
+            errorText = "行情刷新失败，显示上次数据（截至 \(DataFreshness.timeText(quoteTime))）"
+            quotesStale = DataFreshness.inTradingHours()
         }
         if let idx = try? await QuoteService.indices() { indices = idx }
         news = await QuoteService.fastNews()
@@ -172,8 +233,15 @@ final class AppViewModel: ObservableObject {
         for stock in watchlist {
             if let lines = try? await QuoteService.klines(for: stock, limit: 80), lines.count >= 21 {
                 let sig = Backtester.todaySignal(closes: lines.map(\.close))
-                out.append(SignalItem(stock: stock, action: sig.action, reason: sig.reason))
-                if let q = quotes[stock.code], abs(q.changePct) >= 5 {
+                // 行情过期时不触发新信号：要买/要卖降级为不动并说明
+                let stale = quotesStale
+                let action = (stale && sig.action != "不动") ? "不动" : sig.action
+                let reason = (stale && sig.action != "不动")
+                    ? "行情已过期（截至 \(DataFreshness.timeText(quoteTime))），暂停触发新信号；原信号：\(sig.reason)"
+                    : sig.reason
+                out.append(SignalItem(stock: stock, action: action, reason: reason,
+                                      asOf: lines.last?.date ?? ""))
+                if !stale, let q = quotes[stock.code], abs(q.changePct) >= 5 {
                     addReminder("\(stock.name) 今天\(q.changePct >= 0 ? "涨" : "跌")了\(String(format: "%.1f", abs(q.changePct)))%，留意一下")
                 }
             }
@@ -194,10 +262,22 @@ final class AppViewModel: ObservableObject {
         a.cash + a.positions.reduce(0) { $0 + Double($1.shares) * (quotes[$1.code]?.price ?? $1.cost) }
     }
 
-    /// 模拟买卖：100股一手，费用近似0.15%
+    private var lastTradeKey = ""
+    private var lastTradeAt: Date? = nil
+
+    /// 模拟买卖：100股一手，费用近似0.15%（最低5元）。过期行情不成交；每笔留账可追溯。
     func trade(accountId: UUID, stock: StockRef, lots: Int, buy: Bool) -> String {
-        guard let price = quotes[stock.code]?.price, price > 0 else { return "先刷新行情" }
+        guard let quote = quotes[stock.code], quote.price > 0 else { return "先刷新行情" }
+        if quotesStale {
+            return "行情已过期（截至 \(DataFreshness.timeText(quoteTime))），暂停模拟成交，先刷新行情"
+        }
+        let price = quote.price
         guard let i = accounts.firstIndex(where: { $0.id == accountId }) else { return "账户不存在" }
+        // 防重复点按/重试重复成交：3秒内同一笔直接拦下
+        let key = "\(accountId)|\(stock.code)|\(lots)|\(buy)"
+        if key == lastTradeKey, let at = lastTradeAt, Date().timeIntervalSince(at) < 3 {
+            return "刚成交过同一笔，避免重复扣费，已拦下"
+        }
         let shares = lots * 100
         let amount = Double(shares) * price
         let fee = max(5, amount * 0.0015)
@@ -219,8 +299,38 @@ final class AppViewModel: ObservableObject {
             accounts[i].positions[j].shares -= shares
             if accounts[i].positions[j].shares == 0 { accounts[i].positions.remove(at: j) }
         }
+        // 留账：触发原因、采用价格、费用、行情时间、成交后现金，刷新不重复扣费
+        accounts[i].trades.insert(TradeRecord(
+            accountId: accountId, code: stock.code, name: stock.name,
+            side: buy ? "买入（模拟）" : "卖出（模拟）", shares: shares,
+            price: price, amount: amount, fee: fee, cashAfter: accounts[i].cash,
+            reason: "手动模拟买卖（纸上交易，按延迟行情价成交，真实市场未必能以此价成交）",
+            quoteTimeText: DataFreshness.timeText(quote.quoteTime)), at: 0)
+        accounts[i].trades = Array(accounts[i].trades.prefix(200))
+        lastTradeKey = key; lastTradeAt = Date()
         save()
-        return buy ? "已买入 \(shares) 股" : "已卖出 \(shares) 股"
+        return buy ? "已模拟买入 \(shares) 股，费用 \(moneyText(fee))，已记账"
+                   : "已模拟卖出 \(shares) 股，费用 \(moneyText(fee))，已记账"
+    }
+
+    // MARK: 备份导出 / 导入恢复
+
+    func makeBackup(theme: String) -> BackupPayload {
+        BackupPayload(watchlist: watchlist, accounts: accounts,
+                      reminders: reminders, theme: theme)
+    }
+
+    /// 导入前先把当前数据另存一份，导入错了还能找回来
+    func applyBackup(_ payload: BackupPayload) {
+        Store.save("backupBeforeImport", makeBackup(theme: UserDefaults.standard.string(forKey: "appTheme") ?? "深蓝金"))
+        watchlist = payload.watchlist
+        accounts = payload.accounts
+        reminders = payload.reminders
+        if !payload.theme.isEmpty {
+            UserDefaults.standard.set(payload.theme, forKey: "appTheme")
+        }
+        Store.save("reminders", reminders)
+        save()
     }
 }
 
@@ -401,10 +511,9 @@ struct HomeView: View {
                         quickBtn("模拟账户", "纸上交易看盈亏") { tab = 3 }
                         quickBtn("消息面", "国际 · 资金 · 板块") { showNews = true }
                     }
-                    if let at = vm.updatedAt {
-                        Text("行情更新于 \(at.formatted(date: .omitted, time: .shortened)) · 盘中每分钟自动刷新 · 免费延迟")
-                            .font(.caption).foregroundStyle(t.dim)
-                    }
+                    Text(vm.dataStatusText)
+                        .font(.caption)
+                        .foregroundStyle(vm.quotesStale ? .orange : t.dim)
                     if let e = vm.errorText { Text(e).font(.caption).foregroundStyle(.orange) }
                 }
                 if unread > 0 {
@@ -528,6 +637,9 @@ struct SignalRow: View {
                 }
             }
             Text(sig.reason).font(.subheadline).foregroundStyle(t.dim)
+            Text("规则：\(sig.rule)\(sig.asOf.isEmpty ? "" : " · 依据K线截至 \(sig.asOf)")")
+                .font(.caption).foregroundStyle(t.dim)
+            Text(sig.limitation).font(.caption).foregroundStyle(t.dim)
         }
         .padding(14)
         .background(t.surface2)
@@ -709,16 +821,23 @@ struct BacktestView: View {
                 }
                 if let r = result {
                     SpaceCard {
-                        CardTitle(title: "3 看结果", sub: "近3年 · 前复权")
+                        CardTitle(title: "3 看结果",
+                                  sub: r.startDate.isEmpty ? "近3年 · 前复权" : "\(r.startDate) 至 \(r.endDate) · \(r.bars)个交易日")
+                        Text(r.conclusion).font(.body.weight(.semibold))
                         Text(r.holding ? "最新信号：持有" : "最新信号：空仓等待").font(.headline)
-                        metric("累计收益", pctText(r.totalReturnPct), r.totalReturnPct >= 0 ? t.up : t.down)
+                        metric("累计收益（扣费后）", pctText(r.totalReturnPct), r.totalReturnPct >= 0 ? t.up : t.down)
+                        metric("同期一直拿着", pctText(r.benchmarkPct), nil)
+                        metric("比一直拿着", "\(r.excessPct >= 0 ? "多赚" : "少赚") \(String(format: "%.1f", abs(r.excessPct))) 个百分点",
+                               r.excessPct >= 0 ? t.up : t.down)
+                        metric("后30%时段（样本外参考）", pctText(r.laterSegmentPct), nil)
                         metric("年化收益", pctText(r.annualPct), nil)
                         metric("最大回撤", pctText(r.maxDrawdownPct), t.down)
-                        metric("交易次数", "\(r.trades) 次", nil)
-                        metric("胜率", String(format: "%.0f%%", r.winRatePct), nil)
+                        metric("进出次数", "\(r.trades) 次（已平仓 \(r.closedTrades) 次）", nil)
+                        metric("胜率（按已平仓）", r.closedTrades > 0 ? String(format: "%.0f%%", r.winRatePct) : "还没平仓", nil)
                         metric("夏普比率", String(format: "%.2f", r.sharpe), nil)
                         Text("策略诊断：\(r.diagnosis)").font(.subheadline)
-                        Text("蒙特卡洛（打乱重抽500次，一年后）：中位 \(pctText(r.mcMedianPct))，差的情况 \(pctText(r.mcWorstPct))，好的情况 \(pctText(r.mcBestPct))。只看分布，不预测。")
+                        Text(Backtester.feeNote).font(.caption).foregroundStyle(t.dim)
+                        Text("蒙特卡洛（打乱重抽500次，一年后）：中位 \(pctText(r.mcMedianPct))，差的情况 \(pctText(r.mcWorstPct))，好的情况 \(pctText(r.mcBestPct))。\(Backtester.mcNote)")
                             .font(.caption).foregroundStyle(t.dim)
                         Chart(Array(r.equity.enumerated()), id: \.offset) { i, v in
                             LineMark(x: .value("天", i), y: .value("净值", v))
@@ -740,7 +859,8 @@ struct BacktestView: View {
         defer { busy = false }
         do {
             let lines = try await QuoteService.klines(for: stock)
-            result = Backtester.run(closes: lines.map(\.close), strategy: strategy)
+            result = Backtester.run(closes: lines.map(\.close),
+                                    dates: lines.map(\.date), strategy: strategy)
             if result == nil { note = "数据太少，换一只试试" }
         } catch { note = "行情拉取失败，检查网络再试" }
     }
@@ -815,6 +935,30 @@ struct PaperView: View {
                                 }
                             }
                         }
+                        Text("对账：现金 \(moneyText(a.cash)) + 持仓市值 \(moneyText(v - a.cash)) = 总资产 \(moneyText(v))；本金 \(moneyText(a.principal)) \(p >= 0 ? "+" : "−") 盈亏 \(moneyText(abs(p)))。")
+                            .font(.caption).foregroundStyle(t.dim)
+                        if !a.trades.isEmpty {
+                            Divider().overlay(t.border)
+                            Text("成交记录（模拟，可追溯）").font(.subheadline.bold())
+                            ForEach(Array(a.trades.prefix(5))) { tr in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack {
+                                        Text("\(tr.side) \(tr.name) \(tr.shares)股")
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Text(moneyText(tr.amount)).font(.subheadline)
+                                    }
+                                    Text("价 \(String(format: "%.3f", tr.price)) · 费用 \(moneyText(tr.fee)) · 行情截至 \(tr.quoteTimeText) · 成交后现金 \(moneyText(tr.cashAfter))")
+                                        .font(.caption).foregroundStyle(t.dim)
+                                    Text(tr.reason).font(.caption).foregroundStyle(t.dim)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                            if a.trades.count > 5 {
+                                Text("只显示最近5笔，共 \(a.trades.count) 笔，全部在备份文件里。")
+                                    .font(.caption).foregroundStyle(t.dim)
+                            }
+                        }
                         Button("买卖（纸上交易）") { tradeStock = vm.watchlist.first }
                             .font(.body.bold()).foregroundStyle(t.accent)
                             .frame(maxWidth: .infinity).padding(.vertical, 12)
@@ -865,8 +1009,12 @@ struct TradeSheet: View {
                 }
                 Stepper("手数：\(lots) 手（\(lots * 100)股）", value: $lots, in: 1...100)
                 if let q = vm.quotes[stock.code] {
-                    Text("现价 \(String(format: "%.3f", q.price))，约 \(moneyText(q.price * Double(lots * 100)))")
+                    Text("现价 \(String(format: "%.3f", q.price))（行情截至 \(DataFreshness.timeText(q.quoteTime))，延迟行情），约 \(moneyText(q.price * Double(lots * 100)))，另加费用约 \(moneyText(max(5, q.price * Double(lots * 100) * 0.0015)))。模拟按此价成交，真实市场未必能以此价成交。")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if vm.quotesStale {
+                    Text("行情已过期，暂停模拟成交。先回首页刷新行情。")
+                        .font(.caption).foregroundStyle(.orange)
                 }
                 HStack {
                     Button("买入") { doTrade(buy: true) }.buttonStyle(.borderedProminent)
@@ -902,6 +1050,7 @@ struct MoreView: View {
                     moreRow("提醒中心", unread > 0 ? "\(unread) 条未读" : "信号 · 调仓记录") { RemindersView() }
                     moreRow("重要日历", "数据 · 议息 · 解禁") { CalendarView() }
                     moreRow("换颜色主题", "当前：\(raw)") { ThemePickerView() }
+                    moreRow("备份与恢复", "导出/导入自选、模拟账、提醒") { BackupView() }
                 }
                 SpaceCard {
                     Text("界面设置").font(.headline)
@@ -947,7 +1096,7 @@ struct NewsView: View {
                 NavigationLink("提醒中心 ›") { RemindersView() }.foregroundStyle(t.accent)
             }
             SpaceCard {
-                CardTitle(title: "国际市场")
+                CardTitle(title: "国际市场", sub: "东财延迟 · 数据截至 \(DataFreshness.timeText(vm.quoteTime))")
                 if vm.indices.isEmpty { Text("下拉刷新").foregroundStyle(t.dim) }
                 ForEach(vm.indices) { q in
                     HStack {
@@ -961,7 +1110,7 @@ struct NewsView: View {
                 }
             }
             SpaceCard {
-                CardTitle(title: "财经快讯")
+                CardTitle(title: "财经快讯", sub: "东财公开快讯")
                 if vm.news.isEmpty { Text("暂无快讯或拉取失败，下拉重试").foregroundStyle(t.dim) }
                 ForEach(vm.news) { n in
                     VStack(alignment: .leading, spacing: 2) {

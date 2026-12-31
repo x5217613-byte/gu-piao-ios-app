@@ -21,7 +21,12 @@ struct Quote: Identifiable {
     var name: String
     var price: Double
     var changePct: Double
+    /// 行情本身的时间（东财 f124），不是抓取时间；拿不到为 nil，如实标注未知
+    var quoteTime: Date? = nil
+    /// 本机抓到这条行情的时间
+    var fetchedAt: Date = Date()
     var id: String { code }
+    var isValid: Bool { price > 0 }
 }
 
 struct KLine: Identifiable {
@@ -38,12 +43,59 @@ struct Position: Codable, Identifiable {
     var id: String { code }
 }
 
+/// 模拟成交记录：每笔可追溯（触发原因、采用价格、费用、行情时间、成交后现金）
+struct TradeRecord: Codable, Identifiable {
+    var id: UUID = UUID()
+    var accountId: UUID
+    var code: String
+    var name: String
+    var side: String            // 买入 / 卖出（模拟）
+    var shares: Int
+    var price: Double
+    var amount: Double
+    var fee: Double
+    var cashAfter: Double
+    var reason: String          // 触发原因，如手动模拟买卖
+    var quoteTimeText: String   // 采用价格的行情时间，拿不到写未知
+    var createdAt: Date = Date()
+}
+
 struct PaperAccount: Codable, Identifiable {
     var id: UUID = UUID()
     var name: String
     var cash: Double
     var principal: Double
     var positions: [Position] = []
+    var trades: [TradeRecord] = []
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, cash, principal, positions, trades
+    }
+    init(id: UUID = UUID(), name: String, cash: Double, principal: Double,
+         positions: [Position] = [], trades: [TradeRecord] = []) {
+        self.id = id; self.name = name; self.cash = cash
+        self.principal = principal; self.positions = positions; self.trades = trades
+    }
+    // 旧版本地数据没有 trades 字段，解码时给空数组，覆盖安装不丢账
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        cash = try c.decode(Double.self, forKey: .cash)
+        principal = try c.decode(Double.self, forKey: .principal)
+        positions = try c.decodeIfPresent([Position].self, forKey: .positions) ?? []
+        trades = try c.decodeIfPresent([TradeRecord].self, forKey: .trades) ?? []
+    }
+}
+
+/// 统一备份文件（带版本号）：自选、模拟账含成交记录、提醒、主题
+struct BackupPayload: Codable {
+    var version: Int = 1
+    var exportedAt: Date = Date()
+    var watchlist: [StockRef]
+    var accounts: [PaperAccount]
+    var reminders: [ReminderItem]
+    var theme: String
 }
 
 struct NewsItem: Identifiable {
@@ -69,6 +121,9 @@ struct SignalItem: Identifiable {
     var stock: StockRef
     var action: String      // 要买 / 要卖 / 不动
     var reason: String
+    var rule: String = "双均线（5日上穿/下穿20日）"
+    var asOf: String = ""           // 依据的K线最后日期
+    var limitation: String = "均线信号会滞后，震荡市容易反复打脸；只作研究，不是买卖建议。"
     var id: String { stock.code }
 }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct StockDetailView: View {
     @EnvironmentObject var vm: AppViewModel
@@ -22,6 +23,7 @@ struct StockDetailView: View {
                     if let pe = h.pe { LabeledContent("市盈率 PE", value: String(format: "%.1f", pe)) }
                     if let pb = h.pb { LabeledContent("市净率 PB", value: String(format: "%.2f", pb)) }
                     if let roe = h.roe { LabeledContent("ROE", value: String(format: "%.1f%%", roe)) }
+                    Text(healthExplain(h)).font(.subheadline)
                     Text(h.note).font(.caption).foregroundStyle(.secondary)
                 } else { Text("数据拉取失败，下拉重试").foregroundStyle(.secondary) }
             }
@@ -76,12 +78,26 @@ struct StockDetailView: View {
     }
 }
 
+
+/// 体检讲人话：哪项强、哪项拖后腿、哪项缺数据
+func healthExplain(_ h: HealthCheck) -> String {
+    let dims = [("趋势", h.trend), ("动量", h.momentum), ("估值", h.valuation),
+                ("质量", h.quality), ("风险", h.risk)]
+    let strong = dims.max { $0.1 < $1.1 }
+    let weak = dims.min { $0.1 < $1.1 }
+    var text = ""
+    if let strong { text += "相对强的是\(strong.0)（\(strong.1)分）" }
+    if let weak { text += "，拖后腿的是\(weak.0)（\(weak.1)分）" }
+    if h.pe == nil || h.roe == nil { text += "；估值/质量数据缺失，按中性50分算" }
+    return text + "。综合分只帮你看懂现状，不是买卖结论。"
+}
+
 struct MoodView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
         PageScroll {
             SpaceCard {
-                CardTitle(title: "资金面与情绪（东财延迟）")
+                CardTitle(title: "资金面与情绪", sub: "东财延迟 · 缺数据会标暂无")
                 if let t = vm.mood.turnoverYi {
                     LabeledContent("两市成交额", value: String(format: "%.0f亿", t))
                 }
@@ -112,7 +128,7 @@ struct BoardsView: View {
     var body: some View {
         PageScroll {
             SpaceCard {
-                CardTitle(title: "涨幅靠前板块")
+                CardTitle(title: "涨幅靠前板块", sub: "东财延迟")
                 if vm.boardsTop.isEmpty { Text("数据拉取失败，下拉重试").foregroundStyle(.secondary) }
                 ForEach(vm.boardsTop) { b in BoardRow(b: b) }
             }
@@ -219,5 +235,107 @@ struct RemindersView: View {
         }
         .themeBackground()
         .navigationTitle("提醒中心")
+    }
+}
+
+// MARK: 备份与恢复：导出带版本号 JSON，导入先预览再确认覆盖
+
+struct BackupView: View {
+    @EnvironmentObject var vm: AppViewModel
+    @AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+    @State private var exportURL: URL? = nil
+    @State private var showImporter = false
+    @State private var pending: BackupPayload? = nil
+    @State private var msg = ""
+
+    var body: some View {
+        PageScroll {
+            SpaceCard {
+                CardTitle(title: "备份与恢复", sub: "换手机/重装前先导出")
+                Text("备份包含：自选 \(vm.watchlist.count) 只、模拟账户 \(vm.accounts.count) 户（含成交记录）、提醒 \(vm.reminders.count) 条、当前主题。文件只存在你手里，不上传。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("生成备份文件") { makeExport() }
+                    .font(.body.bold())
+                if let url = exportURL {
+                    ShareLink(item: url) {
+                        Label("分享/保存备份文件", systemImage: "square.and.arrow.up")
+                            .font(.body.bold())
+                    }
+                }
+                Divider()
+                Button("导入备份文件…") { showImporter = true }
+                    .font(.body.bold())
+                Text("导入会覆盖现在的自选、模拟账和提醒。导入前会先预览内容、等你确认，并自动另存一份导入前的数据。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !msg.isEmpty { Text(msg).font(.subheadline) }
+            }
+        }
+        .themeBackground()
+        .navigationTitle("备份与恢复")
+        .fileImporter(isPresented: $showImporter,
+                      allowedContentTypes: [.json]) { result in
+            handleImport(result)
+        }
+        .alert("确认导入这份备份？",
+               isPresented: Binding(get: { pending != nil },
+                                    set: { if !$0 { pending = nil } })) {
+            Button("取消", role: .cancel) { pending = nil }
+            Button("确认覆盖导入", role: .destructive) {
+                if let p = pending {
+                    vm.applyBackup(p)
+                    msg = "导入完成：自选 \(p.watchlist.count) 只、模拟账户 \(p.accounts.count) 户。回首页刷新行情。"
+                }
+                pending = nil
+            }
+        } message: {
+            if let p = pending {
+                Text("备份版本 v\(p.version)，导出于 \(p.exportedAt.formatted())。含自选 \(p.watchlist.count) 只、模拟账户 \(p.accounts.count) 户、提醒 \(p.reminders.count) 条。导入会覆盖当前数据。")
+            }
+        }
+    }
+
+    private func makeExport() {
+        let payload = vm.makeBackup(theme: raw)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        enc.dateEncodingStrategy = .iso8601
+        guard let data = try? enc.encode(payload) else {
+            msg = "备份生成失败，再试一次"
+            return
+        }
+        let fmt = DateFormatter(); fmt.dateFormat = "yyyyMMdd-HHmm"
+        let name = "股票量化备份-\(fmt.string(from: Date())).json"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try data.write(to: url, options: .atomic)
+            exportURL = url
+            msg = "备份文件已生成，点上面分享保存到文件/微信。"
+        } catch {
+            msg = "备份写入失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else {
+            msg = "没选到文件"
+            return
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            msg = "文件读不了，换一份备份试试"
+            return
+        }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        guard let payload = try? dec.decode(BackupPayload.self, from: data) else {
+            msg = "这不是股票量化的备份文件，或文件已损坏"
+            return
+        }
+        guard payload.version == 1 else {
+            msg = "备份版本 v\(payload.version) 本版还不支持，先更新App"
+            return
+        }
+        pending = payload
     }
 }

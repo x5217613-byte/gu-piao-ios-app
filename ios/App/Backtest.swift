@@ -37,17 +37,31 @@ struct BacktestResult {
     var mcMedianPct: Double = 0
     var mcWorstPct: Double = 0
     var mcBestPct: Double = 0
+    // 可信度披露
+    var startDate: String = ""
+    var endDate: String = ""
+    var bars: Int = 0
+    var benchmarkPct: Double = 0      // 同期一直拿着（买入持有）收益
+    var excessPct: Double = 0         // 策略减基准
+    var laterSegmentPct: Double = 0   // 后30%时段策略收益（样本外参考）
+    var closedTrades: Int = 0         // 已平仓次数，胜率按它算
+    var conclusion: String = ""       // 一句话结论先行
 }
 
-/// 简化回测：全仓进出、双边费用0.15%近似；仅研究学习，不构成投资建议。
+/// 简化回测口径（与空间一致）：前复权日线；信号在收盘后产生、次日才计收益（不偷看未来）；
+/// 全仓进出、每次切换扣0.15%费用近似；未模拟滑点、涨跌停、停牌无法成交。
+/// 仅研究学习，不构成投资建议，过去不代表以后。
 enum Backtester {
-    static func run(closes: [Double], strategy: Strategy) -> BacktestResult? {
+    static let feeNote = "口径：前复权日线，信号收盘后产生、次日计收益；每次进出扣0.15%费用近似，未模拟滑点、涨跌停和停牌无法成交。"
+    static let mcNote = "蒙特卡洛是把历史每日收益打乱重抽500次看分布，假设以后和过去长得像；不是未来盈利概率。"
+
+    static func run(closes: [Double], dates: [String] = [], strategy: Strategy) -> BacktestResult? {
         guard closes.count > 70 else { return nil }
         let signals = positionSignals(closes: closes, strategy: strategy)
         var equity = 1.0, peak = 1.0, maxDD = 0.0
         var curve: [Double] = [1.0]
         var daily: [Double] = []
-        var trades = 0, wins = 0
+        var trades = 0, wins = 0, closed = 0
         var entryEquity: Double? = nil
         for i in 1..<closes.count {
             let before = equity
@@ -55,7 +69,11 @@ enum Backtester {
             if held != (entryEquity != nil) {
                 equity *= (1 - 0.0015)
                 if held { entryEquity = equity; trades += 1 }
-                else if let e = entryEquity { if equity > e { wins += 1 }; entryEquity = nil }
+                else if let e = entryEquity {
+                    closed += 1
+                    if equity > e { wins += 1 }
+                    entryEquity = nil
+                }
             }
             if held, closes[i - 1] > 0 { equity *= closes[i] / closes[i - 1] }
             daily.append(before > 0 ? equity / before - 1 : 0)
@@ -71,12 +89,38 @@ enum Backtester {
         var r = BacktestResult(
             totalReturnPct: (equity - 1) * 100, annualPct: annual,
             maxDrawdownPct: -maxDD * 100, trades: trades,
-            winRatePct: trades > 0 ? Double(wins) / Double(trades) * 100 : 0,
+            winRatePct: closed > 0 ? Double(wins) / Double(closed) * 100 : 0,
             equity: curve, holding: signals.last ?? false, sharpe: sharpe)
+        r.closedTrades = closed
+        r.bars = closes.count
+        r.startDate = dates.first ?? ""
+        r.endDate = dates.last ?? ""
+        // 基准：同期一直拿着不动
+        if let first = closes.first, let last = closes.last, first > 0 {
+            r.benchmarkPct = (last / first - 1) * 100
+        }
+        r.excessPct = r.totalReturnPct - r.benchmarkPct
+        // 后30%时段表现：当样本外参考；反复改参数后它就不再是独立验证
+        let split = Int(Double(curve.count) * 0.7)
+        if split > 0 && split < curve.count && curve[split] > 0 {
+            r.laterSegmentPct = (curve[curve.count - 1] / curve[split] - 1) * 100
+        }
+        r.conclusion = conclude(r, strategy: strategy)
         r.diagnosis = diagnose(r, strategy: strategy)
         let mc = monteCarlo(daily: daily)
         r.mcMedianPct = mc.0; r.mcWorstPct = mc.1; r.mcBestPct = mc.2
         return r
+    }
+
+    /// 一句话结论：先说跑没跑赢一直拿着，再说代价（回撤/次数）
+    static func conclude(_ r: BacktestResult, strategy: Strategy) -> String {
+        if strategy == .dca || strategy == .grid {
+            return "结论：这类打法和一次性买入的现金流不一样，累计收益不能直接和别的策略排名比；先看回撤和你能不能坚持。"
+        }
+        let vs = r.excessPct >= 0
+            ? "比一直拿着多赚 \(String(format: "%.1f", r.excessPct)) 个百分点"
+            : "比一直拿着少赚 \(String(format: "%.1f", abs(r.excessPct))) 个百分点"
+        return "结论：这段时间\(strategy.rawValue)\(vs)，最大回撤 \(String(format: "%.0f", abs(r.maxDrawdownPct)))%，进出 \(r.trades) 次。过去不代表以后。"
     }
 
     static func diagnose(_ r: BacktestResult, strategy: Strategy) -> String {
@@ -86,9 +130,11 @@ enum Backtester {
         else { parts.append("回撤相对小") }
         if r.trades > 60 { parts.append("交易很频繁，费用和滑点会吃掉收益") }
         else if r.trades < 5 { parts.append("交易很少，结论靠少数几次，参考价值有限") }
-        if r.winRatePct < 40 && r.trades >= 5 { parts.append("胜率偏低，靠少数大赚覆盖多次小亏") }
+        if r.winRatePct < 40 && r.closedTrades >= 5 { parts.append("胜率偏低，靠少数大赚覆盖多次小亏") }
         if r.sharpe > 1 { parts.append("风险调整后表现不错") }
         else if r.sharpe < 0 { parts.append("这段时间这个打法没跑赢空仓") }
+        if r.closedTrades < 5 { parts.append("已平仓不到5次，样本太少，别当结论") }
+        parts.append("后30%时段收益 \(String(format: "%+.1f", r.laterSegmentPct))%，可当样本外参考；反复改参数挑最好看的，会把历史噪声挑成好策略")
         parts.append("过去不代表以后，只作研究")
         return parts.joined(separator: "；") + "。"
     }

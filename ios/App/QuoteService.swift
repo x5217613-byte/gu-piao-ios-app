@@ -5,18 +5,23 @@ enum QuoteService {
     static func quotes(for stocks: [StockRef]) async throws -> [Quote] {
         guard !stocks.isEmpty else { return [] }
         let secids = stocks.map(\.secid).joined(separator: ",")
-        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3&secids=\(secids)")!
+        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f124&secids=\(secids)")!
         let (data, _) = try await URLSession.shared.data(from: url)
         struct Resp: Decodable {
             struct Body: Decodable {
-                struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double? }
+                struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double?; let f124: Double? }
                 let diff: [Diff]?
             }
             let data: Body?
         }
         let resp = try JSONDecoder().decode(Resp.self, from: data)
-        return (resp.data?.diff ?? []).map {
-            Quote(code: $0.f12, name: $0.f14, price: $0.f2 ?? 0, changePct: $0.f3 ?? 0)
+        let now = Date()
+        return (resp.data?.diff ?? []).compactMap { d in
+            // 价格缺失/为0视为无数据，不拿0价覆盖旧行情
+            guard let price = d.f2, price > 0 else { return nil }
+            let qt = (d.f124 ?? 0) > 0 ? Date(timeIntervalSince1970: d.f124 ?? 0) : nil
+            return Quote(code: d.f12, name: d.f14, price: price,
+                         changePct: d.f3 ?? 0, quoteTime: qt, fetchedAt: now)
         }
     }
 
@@ -26,18 +31,23 @@ enum QuoteService {
                      ("100.N225", "日经225"), ("100.UDI", "美元指数"), ("133.USDCNH", "离岸人民币"),
                      ("101.GC00Y", "黄金"), ("102.CL00Y", "原油")]
         let secids = pairs.map(\.0).joined(separator: ",")
-        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3&secids=\(secids)")!
+        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f124&secids=\(secids)")!
         let (data, _) = try await URLSession.shared.data(from: url)
         struct Resp: Decodable {
             struct Body: Decodable {
-                struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double? }
+                struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double?; let f124: Double? }
                 let diff: [Diff]?
             }
             let data: Body?
         }
         let resp = try JSONDecoder().decode(Resp.self, from: data)
-        return (resp.data?.diff ?? []).map {
-            Quote(code: $0.f12, name: $0.f14, price: $0.f2 ?? 0, changePct: $0.f3 ?? 0)
+        let now = Date()
+        return (resp.data?.diff ?? []).compactMap { d in
+            // 价格缺失/为0视为无数据，不拿0价覆盖旧行情
+            guard let price = d.f2, price > 0 else { return nil }
+            let qt = (d.f124 ?? 0) > 0 ? Date(timeIntervalSince1970: d.f124 ?? 0) : nil
+            return Quote(code: d.f12, name: d.f14, price: price,
+                         changePct: d.f3 ?? 0, quoteTime: qt, fetchedAt: now)
         }
     }
 
