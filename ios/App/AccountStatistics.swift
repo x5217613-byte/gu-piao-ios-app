@@ -28,7 +28,7 @@ enum AccountStatistics {
         let held = positions.filter { $0.shares > 0 }
         let priced = held.filter { p in p.currentPrice.map { $0.isFinite && $0 > 0 } ?? false }
         let marketValue = priced.reduce(0) { $0 + Double($1.shares) * ($1.currentPrice ?? 0) }
-        guard marketValue.isFinite else { return nil }
+        guard marketValue.isFinite, (cash + marketValue).isFinite else { return nil }
         let complete = held.count == priced.count
         let equity: Double? = complete ? cash + marketValue : nil
         func weight(_ value: Double) -> Double? {

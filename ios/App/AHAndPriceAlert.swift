@@ -81,12 +81,32 @@ enum AHPremium {
               a > 0, h > 0, fx > 0.5, fx < 1.5 else { return nil }
         return (a / (h * fx) - 1) * 100
     }
+    static func synchronized(times: [Date?], now: Date = Date()) -> Bool {
+        guard times.count >= 3, times.allSatisfy({ time in
+            guard let time else { return false }
+            return now.timeIntervalSince(time) <= 900 && time.timeIntervalSince(now) <= 120
+        }) else { return false }
+        let known = times.compactMap { $0 }
+        guard let first = known.min(), let last = known.max() else { return false }
+        return last.timeIntervalSince(first) <= 900
+    }
+    static func observationDate(_ text: String) -> Date? {
+        guard text.range(of: #"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})?$"#, options: .regularExpression) != nil else { return nil }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai"); f.isLenient = false
+        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss"] {
+            f.dateFormat = format
+            if let date = f.date(from: text) { return date }
+        }
+        return nil
+    }
 }
 
 /// 港币兑人民币汇率（新浪专题，延迟）：拿不到为 nil，界面不显示溢价
 struct FXRate {
     var hkdToCny: Double
     var sourceText: String   // 来源与时间标注
+    var observationTimes: [Date] = [] // Source times only; never fill from fetch time.
 }
 
 // MARK: - 自定义价格提醒引擎：新鲜且校验通过才触发，触发后解除布防
@@ -161,10 +181,12 @@ struct AHPremiumCard: View {
         let other = counterpartQuote ?? vm.quotes[counterpart.id]
         let aQuote = stock.market == .hk ? other : mine
         let hkQuote = stock.market == .hk ? mine : other
+        let times = [aQuote?.quoteTime, hkQuote?.quoteTime] + (fx?.observationTimes.map { Optional($0) } ?? [])
+        let synchronized = AHPremium.synchronized(times: times)
         let premium = AHPremium.premiumPct(
             aPriceCNY: usable(aQuote) ? aQuote?.price : nil,
             hkPriceHKD: usable(hkQuote) ? hkQuote?.price : nil,
-            hkdToCny: fx?.hkdToCny)
+            hkdToCny: synchronized ? fx?.hkdToCny : nil)
         if let premium, let aQuote, let hkQuote, let fx {
             Text("A股比H股\(premium >= 0 ? "贵" : "便宜") \(String(format: "%.1f%%", abs(premium)))（溢价率 \(pctText(premium))）")
                 .font(.headline)
@@ -198,7 +220,7 @@ struct AHPremiumCard: View {
         if fx == nil { return "港币兑人民币汇率拉取失败（新浪专题），不拿旧汇率或猜的汇率算" }
         if !usable(aQuote) { return "A股行情没拉到，或已过期/冲突（旧行情不算）" }
         if !usable(hkQuote) { return "H股行情没拉到，或已过期/冲突（旧行情不算）" }
-        return "数据不齐"
+        return "A/H或FX完整来源时刻缺失、过期或不同步，不用抓取时间补日期"
     }
 
     private func load(counterpart: StockRef) async {

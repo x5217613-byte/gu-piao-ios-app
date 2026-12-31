@@ -16,7 +16,7 @@ final class AccountStatisticsTests: XCTestCase {
             XCTAssertEqual(result.coverageByCountPct, f.coverage, f.id)
             XCTAssertEqual(result.positionWeightPct, f.weight, f.id)
             XCTAssertEqual(result.scenarioDrop5Pct, f.drop5Pct, f.id)
-            print("ACCOUNT_STATISTICS_FIXTURE \(f.id) coverage=\(result.coverageByCountPct) equity=\(result.equity.map(String.init(describing:)) ?? "unknown")")
+            print("ACCOUNT_STATISTICS_FIXTURE \(f.id) coverage=\(result.coverageByCountPct) equity=\(result.equity.map { String($0) } ?? "unknown")")
         }
     }
     func testMixedCurrencyAndOldReferenceCannotCreateCurrentValue() throws {
@@ -25,5 +25,22 @@ final class AccountStatisticsTests: XCTestCase {
         let value = try XCTUnwrap(AccountStatistics.calculate(cash: 40000, currency: "HKD", positions: [position]))
         XCTAssertNil(value.equity)
         XCTAssertEqual(value.knownMarketValue, 0)
+    }
+    func testSharedAHObservationFixtures() throws {
+        struct Fixture: Decodable { var id: String; var offsets: [Double?]; var available: Bool }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("ah-observation-fixtures.json")
+        let now = Date(timeIntervalSince1970: 1000000)
+        for f in try JSONDecoder().decode([Fixture].self, from: Data(contentsOf: url)) {
+            let times = f.offsets.map { offset in offset.map { now.addingTimeInterval($0) } }
+            XCTAssertEqual(AHPremium.synchronized(times: times, now: now), f.available, f.id)
+            print("AH_OBSERVATION_FIXTURE \(f.id) available=\(f.available)")
+        }
+    }
+    func testFXSourceTimeNeverBorrowsFetchDate() throws {
+        XCTAssertNil(AHPremium.observationDate("14:00:00"))
+        XCTAssertNotNil(AHPremium.observationDate("2026-12-31 14:00:00"))
+        let fx = QuoteService.parseHkdToCny("var hq_str_fx_shkdcny=\"14:00:00,0.9200\";", fetchedAt: Date())
+        XCTAssertEqual(fx?.observationTimes.count, 0)
+        XCTAssertFalse(AHPremium.synchronized(times: [Date(), Date()]))
     }
 }

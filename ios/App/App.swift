@@ -1547,7 +1547,9 @@ struct WatchlistView: View {
                         }
                     }
                     }
-                    if vm.watchlist.filter({ $0.market == marketFilter }).isEmpty { Text("还没有\(marketFilter.displayName)自选（暂无），上面输入代码添加。").foregroundStyle(t.dim) }
+                    if vm.watchlist.filter({ $0.market == marketFilter }).isEmpty {
+                        DataStateView(state: .empty, title: "还没有\(marketFilter.displayName)自选", detail: "在上方添加代码或选择本地截图，核对后导入。")
+                    }
                 }
             }
             .navigationTitle("我的自选")
@@ -1649,6 +1651,7 @@ struct BacktestView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        if strategy != .dualMA { Text("滚动样本外目前仅支持双均线，不以双均线结果代替所选策略。").font(.caption).foregroundStyle(t.dim) }
                         Text(HistoryCrossCheck.check(primary: [], secondary: nil).note)
                             .font(.caption).foregroundStyle(t.dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1690,9 +1693,9 @@ struct BacktestView: View {
             result = Backtester.run(closes: lines.map(\.close),
                                     dates: lines.map(\.date), strategy: strategy,
                                     feeRate: stock.market == .hk ? Backtester.feeRateHK : 0.0015)
-            rolling = RollingOutOfSample.dualMAWalkForward(
+            rolling = strategy == .dualMA ? RollingOutOfSample.dualMAWalkForward(
                 closes: lines.map(\.close), dates: lines.map(\.date),
-                feeRate: stock.market == .hk ? Backtester.feeRateHK : 0.0015)
+                feeRate: stock.market == .hk ? Backtester.feeRateHK : 0.0015) : nil
             if result == nil { note = "数据不足（不足70个交易日），回测暂不支持这只，换一只试试" }
         } catch {
             // 失败卡内提示可重试，不清空：有旧结果保留并标注是上次的

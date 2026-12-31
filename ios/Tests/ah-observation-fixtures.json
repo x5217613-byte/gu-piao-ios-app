@@ -1,0 +1,9 @@
+[
+ {"id":"same-time","offsets":[0,0,0],"available":true},
+ {"id":"lag-900","offsets":[-900,0,0],"available":true},
+ {"id":"lag-901","offsets":[-901,0,0],"available":false},
+ {"id":"future-120","offsets":[120,0,0],"available":true},
+ {"id":"future-121","offsets":[121,0,0],"available":false},
+ {"id":"fx-unknown","offsets":[0,0,null],"available":false},
+ {"id":"spread-too-wide","offsets":[-900,120,0],"available":false}
+]

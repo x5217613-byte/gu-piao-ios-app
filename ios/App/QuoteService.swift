@@ -358,14 +358,19 @@ enum QuoteService {
         let timeText = DataFreshness.timeText(fetchedAt)
         if let direct = fxValue("fx_shkdcny"), direct.rate > 0.5, direct.rate < 1.5 {
             return FXRate(hkdToCny: direct.rate,
-                          sourceText: "新浪专题港币兑人民币直盘（延迟），源站时间 \(direct.time.isEmpty ? "未知" : direct.time)，抓取于 \(timeText)，许可未确认")
+                          sourceText: "新浪专题港币兑人民币直盘（延迟），源站时间 \(direct.time.isEmpty ? "未知" : direct.time)，抓取于 \(timeText)，许可未确认",
+                          observationTimes: AHPremium.observationDate(direct.time).map { [$0] } ?? [])
         }
         if let cnh = fxValue("fx_susdcnh"), let hkd = fxValue("fx_susdhkd"),
            cnh.rate > 5, cnh.rate < 9, hkd.rate > 7, hkd.rate < 8.5 {
             let rate = cnh.rate / hkd.rate
             guard rate > 0.5, rate < 1.5 else { return nil }
             return FXRate(hkdToCny: rate,
-                          sourceText: "新浪专题美元兑离岸人民币/美元兑港币交叉估算（延迟），源站时间 \(cnh.time.isEmpty ? "未知" : cnh.time)，抓取于 \(timeText)，许可未确认")
+                          sourceText: "新浪专题美元兑离岸人民币/美元兑港币交叉估算（延迟），两个源站时间 \(cnh.time.isEmpty ? "未知" : cnh.time) / \(hkd.time.isEmpty ? "未知" : hkd.time)，抓取于 \(timeText)，许可未确认",
+                          observationTimes: {
+                              guard let a = AHPremium.observationDate(cnh.time), let b = AHPremium.observationDate(hkd.time) else { return [] }
+                              return [a, b]
+                          }())
         }
         return nil
     }

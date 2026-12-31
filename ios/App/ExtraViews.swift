@@ -25,6 +25,7 @@ struct StockDetailView: View {
         PageScroll {
             // 照稿：名称/市场居中在导航下，价格大字+涨跌，时间一行
             VStack(alignment: .leading, spacing: 6) {
+                Text(stock.name).font(.title2.weight(.semibold))
                 Text("\(stock.market.badge) · \(stock.displayCode) · \(stock.market.currencyName)")
                     .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                 if let q = vm.quotes[stock.id], DataFreshness.canDisplay(q) {
@@ -54,12 +55,11 @@ struct StockDetailView: View {
                     }
                 } else if vm.quotes[stock.id] != nil {
                     Text("—").font(.system(size: 40, weight: .bold))
-                    Text("数据过期或时间未知，当前价不可用；已暂停信号和模拟成交")
-                        .font(UIStyle.secondaryFont).foregroundStyle(t.warningText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    DataStateView(state: vm.quotes[stock.id]?.crossNote.contains("冲突") == true ? .conflict : .expired,
+                        title: "当前价不可用", detail: "来源冲突、过期或时间未知；旧参考单列，不用于估值和成交。")
                 } else {
                     Text("—").font(.system(size: 40, weight: .bold))
-                    Text("暂无行情，下拉刷新").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                    DataStateView(state: loading ? .loading : .empty, title: loading ? "正在读取行情" : "尚未取得行情", detail: "下拉刷新，不以成本或示例值填充当前价。")
                 }
             }
             if let q = vm.quotes[stock.id], !q.referenceQuotes.isEmpty {
@@ -122,9 +122,6 @@ struct StockDetailView: View {
             }.pickerStyle(.segmented)
 
             if detailTab == 0 {
-            Button("查看报告") {}.disabled(true)
-            Text("独立个股研究报告尚未建立；下方仅展示已有数据和规则依据。")
-                .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
             SpaceCard {
                 CardTitle(title: "个股体检", sub: "五维，只翻译不预测 · 日K/估值东财专题（延迟）")
                 if loading && health == nil { Text("体检中…").foregroundStyle(.secondary) }
@@ -214,6 +211,9 @@ struct StockDetailView: View {
             }
             }
             if detailTab == 2 {
+            Button("查看报告") {}.disabled(true)
+            Text("独立个股研究报告尚未建立；下方仅展示已有数据和规则依据。")
+                .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
             if stock.market == .hk {
                 SpaceCard {
                     CardTitle(title: "港股每手股数", sub: "确认后才驱动模拟成交")
@@ -297,7 +297,7 @@ struct StockDetailView: View {
             }
         }
         .themeBackground()
-        .navigationTitle(stock.name)
+        .navigationTitle("个股详情")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 12) {
