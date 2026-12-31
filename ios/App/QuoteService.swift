@@ -1,31 +1,190 @@
 import Foundation
 
-/// 免费行情：东方财富公开接口（延迟，非逐笔）。失败如实抛错，界面保留上次数据并标注。
+/// 一次报价刷新结果：逐只行情 + 来源汇总 + 问题说明（缺失/冲突/过期如实上报，不静默）
+struct QuoteBatch {
+    var quotes: [Quote] = []
+    var sourceSummary: String = ""
+    var problemNote: String? = nil
+}
+
+/// 免费行情（延迟，非逐笔）：报价走腾讯+新浪双源互备、交叉验证，
+/// 校验与合并口径统一在 QuoteValidation（价差容忍 max(0.01元, 两源较低价×0.1%) 同空间，不用均价；
+/// 东财第三源只诊断不裁决不补位，冲突仍暂停信号/模拟成交；单源过全校验
+/// 才可触发；新鲜度分开：交易时段可展示滞后≤15分钟、可触发滞后≤3分钟，
+/// 3–15分钟只展示暂停触发；缓存不算一源）。东财另作专题数据（K线/板块/龙虎榜等）。
+/// 2026-12-31 实测：腾讯 web.sqt.gtimg.cn、新浪 hq.sinajs.cn 均返回 GBK 文本；
+/// 东财 push2 当时 502，故报价不再以东财为唯一来源。
 enum QuoteService {
-    static func quotes(for stocks: [StockRef]) async throws -> [Quote] {
-        guard !stocks.isEmpty else { return [] }
+    static func quotes(for stocks: [StockRef]) async throws -> QuoteBatch {
+        guard !stocks.isEmpty else { return QuoteBatch() }
+        let now = Date()
+        // 双源并发拉取，任一源挂了另一源照常工作（互备）；请求绕开 HTTP 缓存，
+        // 缓存响应不算一源（见 fetchGBK / eastmoneyQuotes 的 cachePolicy）
+        async let tencentTask = tencentQuotes(for: stocks, now: now)
+        async let sinaTask = sinaQuotes(for: stocks, now: now)
+        let tencent = await tencentTask
+        let sina = await sinaTask
+
+        // 东财第三源只在双源冲突/双源都不可用时请来诊断，诊断不改变暂停结论；
+        // 双源一致或单源已过全校验时不请求，它也不算报价来源
+        let needDiagnostic = stocks.filter {
+            QuoteValidation.needsDiagnostic(tencent: tencent[$0.code], sina: sina[$0.code],
+                                            stock: $0, now: now)
+        }
+        var eastmoney: [String: Quote] = [:]
+        if !needDiagnostic.isEmpty {
+            eastmoney = (try? await eastmoneyQuotes(for: needDiagnostic, now: now)) ?? [:]
+        }
+
+        var merged: [String: Quote] = [:]
+        for stock in stocks {
+            if let q = QuoteValidation.merge(stock: stock,
+                                             tencent: tencent[stock.code],
+                                             sina: sina[stock.code],
+                                             eastmoneyDiagnostic: eastmoney[stock.code],
+                                             now: now) {
+                merged[stock.code] = q
+            }
+        }
+
+        let out = stocks.compactMap { merged[$0.code] }
+        guard !out.isEmpty else { throw URLError(.badServerResponse) }
+        var parts: [String] = []
+        let verified = out.filter { $0.source == "腾讯+新浪" && $0.trusted }.count
+        let single = out.filter { ($0.source == "腾讯" || $0.source == "新浪") && $0.trusted }.count
+        let diagnostic = out.filter { $0.source.contains("仅诊断") }.count
+        let displayOnly = out.filter { !$0.trusted && $0.crossNote.contains("可展示、不可触发") }.count
+        let untrusted = out.filter { !$0.trusted }.count - displayOnly
+        if verified > 0 { parts.append("腾讯+新浪双源一致 \(verified)只") }
+        if single > 0 { parts.append("单源过全校验 \(single)只") }
+        if diagnostic > 0 { parts.append("东财第三源仅诊断 \(diagnostic)只（不触发）") }
+        if displayOnly > 0 { parts.append("滞后超过3分钟仅展示暂停触发 \(displayOnly)只") }
+        if untrusted > 0 { parts.append("不可信暂停触发 \(untrusted)只") }
+        let missing = stocks.filter { merged[$0.code] == nil }
+        var problems: [String] = []
+        if !missing.isEmpty { problems.append("双源都没拉到可用行情：\(missing.map(\.name).joined(separator: "、"))，显示上次缓存（仅供参考，暂停触发）") }
+        problems += out.filter { !$0.trusted }.map { "\($0.name)\($0.crossNote)" }
+        return QuoteBatch(quotes: out,
+                          sourceSummary: parts.joined(separator: " · "),
+                          problemNote: problems.isEmpty ? nil : problems.joined(separator: "；"))
+    }
+
+    private static func beijingFormatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = format
+        return f
+    }
+
+    /// GBK 文本接口通用抓取（腾讯/新浪都是 GBK）；失败/非200返回 nil，由另一源互备。
+    /// 绕开 HTTP 缓存：缓存响应不算一源，不能拿它过单源全校验。
+    private static func fetchGBK(_ urlString: String, referer: String) async -> String? {
+        guard let url = URL(string: urlString) else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                             timeoutInterval: 8)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue(referer, forHTTPHeaderField: "Referer")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let gbk = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        return String(data: data, encoding: gbk)
+    }
+
+    /// 腾讯报价：v_sh510300="1~名称~510300~现价~昨收~今开~成交量~...~20261231114614~涨跌~涨跌幅~..."
+    /// 字段：1名称 2代码 3现价 4昨收 6成交量(手) 30时间(yyyyMMddHHmmss) 32涨跌幅；无效代码整行不返回。
+    /// 停牌时现价可能为0、成交量为0：保留该行（显示昨收），由全校验判停牌暂停触发，不静默当缺失。
+    /// 节点用 web.sqt.gtimg.cn（2026-12-31 实测可达；qt.gtimg.cn 当时超时）。
+    private static func tencentQuotes(for stocks: [StockRef], now: Date) async -> [String: Quote] {
+        let list = stocks.map { "\($0.marketPrefix)\($0.code)" }.joined(separator: ",")
+        guard let text = await fetchGBK("https://web.sqt.gtimg.cn/q=\(list)",
+                                        referer: "https://gu.qq.com/") else { return [:] }
+        let fmt = beijingFormatter("yyyyMMddHHmmss")
+        var out: [String: Quote] = [:]
+        for line in text.split(separator: ";") {
+            guard let payload = quotedPayload(String(line)) else { continue }
+            let f = payload.split(separator: "~", omittingEmptySubsequences: false).map(String.init)
+            guard f.count >= 33, f[2].count == 6,
+                  let rawPrice = Double(f[3]), rawPrice >= 0,
+                  let prev = Double(f[4]) else { continue }
+            let price = rawPrice > 0 ? rawPrice : prev
+            guard price > 0 else { continue }
+            let pct = prev > 0 ? (price - prev) / prev * 100 : (Double(f[32]) ?? 0)
+            out[f[2]] = Quote(code: f[2], name: f[1], price: price, changePct: pct,
+                              prevClose: prev, volume: Double(f[6]),
+                              quoteTime: fmt.date(from: f[30]), fetchedAt: now, source: "腾讯")
+        }
+        return out
+    }
+
+    /// 新浪报价：var hq_str_sh510300="名称,今开,昨收,现价,最高,最低,...,2026-12-31,11:30:00,00,";
+    /// 字段：0名称 2昨收 3现价 8成交量(股) 30日期 31时间；无效代码返回空串。须带新浪 Referer。
+    /// 停牌时现价为0、成交量为0：保留该行（显示昨收），由全校验判停牌暂停触发。
+    private static func sinaQuotes(for stocks: [StockRef], now: Date) async -> [String: Quote] {
+        let list = stocks.map { "\($0.marketPrefix)\($0.code)" }.joined(separator: ",")
+        guard let text = await fetchGBK("https://hq.sinajs.cn/list=\(list)",
+                                        referer: "https://finance.sina.com.cn/") else { return [:] }
+        let fmt = beijingFormatter("yyyy-MM-dd HH:mm:ss")
+        var out: [String: Quote] = [:]
+        for line in text.split(separator: ";") {
+            guard let eq = line.firstIndex(of: "="),
+                  let payload = quotedPayload(String(line)), !payload.isEmpty else { continue }
+            // 变量名尾部6位是代码：hq_str_sh510300
+            let code = String(line[..<eq].suffix(6))
+            guard code.count == 6, code.allSatisfy(\.isNumber) else { continue }
+            let f = payload.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard f.count >= 32, !f[0].isEmpty,
+                  let rawPrice = Double(f[3]), rawPrice >= 0,
+                  let prev = Double(f[2]) else { continue }
+            let price = rawPrice > 0 ? rawPrice : prev
+            guard price > 0 else { continue }
+            let pct = prev > 0 ? (price - prev) / prev * 100 : 0
+            out[code] = Quote(code: code, name: f[0], price: price, changePct: pct,
+                              prevClose: prev, volume: Double(f[8]),
+                              quoteTime: fmt.date(from: "\(f[30]) \(f[31])"), fetchedAt: now, source: "新浪")
+        }
+        return out
+    }
+
+    /// 东财报价（第三源·仅诊断）：只在双源冲突/双源都不可用时调用，
+    /// 结果只写进说明供排查，不裁决、不补位、不触发信号/模拟成交
+    private static func eastmoneyQuotes(for stocks: [StockRef], now: Date) async throws -> [String: Quote] {
         let secids = stocks.map(\.secid).joined(separator: ",")
-        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f124&secids=\(secids)")!
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f5,f124&secids=\(secids)")!
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                             timeoutInterval: 6)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+        let (data, _) = try await URLSession.shared.data(for: req)
         struct Resp: Decodable {
             struct Body: Decodable {
-                struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double?; let f124: Double? }
+                struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double?; let f5: Double?; let f124: Double? }
                 let diff: [Diff]?
             }
             let data: Body?
         }
         let resp = try JSONDecoder().decode(Resp.self, from: data)
-        let now = Date()
-        return (resp.data?.diff ?? []).compactMap { d in
-            // 价格缺失/为0视为无数据，不拿0价覆盖旧行情
-            guard let price = d.f2, price > 0 else { return nil }
+        var out: [String: Quote] = [:]
+        for d in resp.data?.diff ?? [] {
+            // 价格缺失/为0视为诊断不可用，不拿0价覆盖旧行情
+            guard let price = d.f2, price > 0 else { continue }
             let qt = (d.f124 ?? 0) > 0 ? Date(timeIntervalSince1970: d.f124 ?? 0) : nil
-            return Quote(code: d.f12, name: d.f14, price: price,
-                         changePct: d.f3 ?? 0, quoteTime: qt, fetchedAt: now)
+            out[d.f12] = Quote(code: d.f12, name: d.f14, price: price,
+                               changePct: d.f3 ?? 0, volume: d.f5,
+                               quoteTime: qt, fetchedAt: now, source: "东财")
         }
+        return out
     }
 
-    /// 国际指数（消息面）：标普/纳指/恒生/日经/美元/离岸人民币/黄金/原油
+    /// 取一行里第一对引号内的内容
+    private static func quotedPayload(_ line: String) -> String? {
+        guard let first = line.firstIndex(of: "\""),
+              let last = line.lastIndex(of: "\""), first < last else { return nil }
+        return String(line[line.index(after: first)..<last])
+    }
+
+    /// 国际指数（消息面，东财专题）：标普/纳指/恒生/日经/美元/离岸人民币/黄金/原油
     static func indices() async throws -> [Quote] {
         let pairs = [("100.SPX", "标普500"), ("100.NDX", "纳斯达克"), ("100.HSI", "恒生"),
                      ("100.N225", "日经225"), ("100.UDI", "美元指数"), ("133.USDCNH", "离岸人民币"),
@@ -47,10 +206,11 @@ enum QuoteService {
             guard let price = d.f2, price > 0 else { return nil }
             let qt = (d.f124 ?? 0) > 0 ? Date(timeIntervalSince1970: d.f124 ?? 0) : nil
             return Quote(code: d.f12, name: d.f14, price: price,
-                         changePct: d.f3 ?? 0, quoteTime: qt, fetchedAt: now)
+                         changePct: d.f3 ?? 0, quoteTime: qt, fetchedAt: now, source: "东财专题")
         }
     }
 
+    /// 日K（东财专题，前复权长数据）：报价主源已切腾讯/新浪，K线仍用东财
     static func klines(for stock: StockRef, limit: Int = 750) async throws -> [KLine] {
         let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(stock.secid)&fields1=f1&fields2=f51,f53&klt=101&fqt=1&beg=0&end=20500101")!
         let (data, _) = try await URLSession.shared.data(from: url)

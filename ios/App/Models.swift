@@ -4,11 +4,16 @@ struct StockRef: Codable, Identifiable, Hashable {
     var code: String          // 6位代码，如 510300
     var name: String
     var id: String { code }
-    // 东财 secid：沪市 1.，深市 0.
-    var secid: String {
+    /// 腾讯/新浪代码前缀：北交所 bj（43/83/87/92 开头），沪市 sh，深市 sz
+    var marketPrefix: String {
+        if code.hasPrefix("43") || code.hasPrefix("83") || code.hasPrefix("87") || code.hasPrefix("92") {
+            return "bj"
+        }
         let sh = code.hasPrefix("5") || code.hasPrefix("6") || code.hasPrefix("9")
-        return "\(sh ? 1 : 0).\(code)"
+        return sh ? "sh" : "sz"
     }
+    // 东财 secid（第三源/K线/专题用）：沪市 1.，深市/北交所 0.
+    var secid: String { "\(marketPrefix == "sh" ? 1 : 0).\(code)" }
     static func infer(code: String) -> StockRef {
         let known = ["510300": "沪深300ETF", "600519": "贵州茅台", "000001": "平安银行",
                      "588000": "科创50ETF", "159915": "创业板ETF", "510500": "中证500ETF"]
@@ -21,10 +26,25 @@ struct Quote: Identifiable {
     var name: String
     var price: Double
     var changePct: Double
-    /// 行情本身的时间（东财 f124），不是抓取时间；拿不到为 nil，如实标注未知
+    /// 昨收（全校验用：缺失/异常或涨跌幅与昨收对不上都不可触发）
+    var prevClose: Double? = nil
+    /// 成交量（源站原始单位，腾讯手/新浪股，只判缺失与是否为0）：
+    /// 为0即停牌/无成交，不可触发信号/模拟成交
+    var volume: Double? = nil
+    /// 行情本身的时间（源站时间戳），不是抓取时间；拿不到为 nil，如实标注未知
     var quoteTime: Date? = nil
     /// 本机抓到这条行情的时间
     var fetchedAt: Date = Date()
+    /// 采用来源：腾讯+新浪 / 腾讯 / 新浪 / 东财（第三源·仅诊断）
+    var source: String = ""
+    /// 交叉验证结论：双源一致 / 仅单源 / 双源冲突等，界面如实展示
+    var crossNote: String = ""
+    /// 是否可信到能触发信号/模拟成交：双源一致或单源过全校验、且交易时段
+    /// 滞后≤3分钟才为 true；滞后3–15分钟只可展示、双源冲突（第三源诊断
+    /// 与谁一致都不改）、停牌、过期、缓存时为 false
+    var trusted: Bool = true
+    /// 上次刷新留存的缓存行情：只供显示，不算本次一源，绝不可触发
+    var fromCache: Bool = false
     var id: String { code }
     var isValid: Bool { price > 0 }
 }
@@ -57,6 +77,7 @@ struct TradeRecord: Codable, Identifiable {
     var cashAfter: Double
     var reason: String          // 触发原因，如手动模拟买卖
     var quoteTimeText: String   // 采用价格的行情时间，拿不到写未知
+    var sourceText: String? = nil   // 采用价格的来源与交叉验证结论；旧记录没有此字段为 nil
     var createdAt: Date = Date()
 }
 

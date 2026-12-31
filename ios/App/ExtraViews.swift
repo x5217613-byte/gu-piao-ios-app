@@ -97,7 +97,7 @@ struct MoodView: View {
     var body: some View {
         PageScroll {
             SpaceCard {
-                CardTitle(title: "资金面与情绪", sub: "东财延迟 · 缺数据会标暂无")
+                CardTitle(title: "资金面与情绪", sub: "东财专题（延迟）· 缺数据会标暂无")
                 if let t = vm.mood.turnoverYi {
                     LabeledContent("两市成交额", value: String(format: "%.0f亿", t))
                 }
@@ -128,7 +128,7 @@ struct BoardsView: View {
     var body: some View {
         PageScroll {
             SpaceCard {
-                CardTitle(title: "涨幅靠前板块", sub: "东财延迟")
+                CardTitle(title: "涨幅靠前板块", sub: "东财专题（延迟）")
                 if vm.boardsTop.isEmpty { Text("数据拉取失败，下拉重试").foregroundStyle(.secondary) }
                 ForEach(vm.boardsTop) { b in BoardRow(b: b) }
             }

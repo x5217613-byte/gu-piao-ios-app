@@ -104,26 +104,39 @@ struct ThemePickerView: View {
     }
 }
 
-/// 数据可信：区分行情时间与抓取时间；交易时段内行情太旧判过期，过期不触发新信号/模拟成交
+/// 数据可信：报价腾讯/新浪双源互备交叉验证（价差容忍 max(0.01元, 两源较低价×0.1%) 同空间，不用均价），
+/// 东财第三源只诊断不裁决、冲突仍暂停；单源过全校验才可触发，缓存不算一源；
+/// 新鲜度分开：交易时段可展示滞后≤15分钟、可触发滞后≤3分钟（3–15分钟只展示）；
+/// 时间/停牌/过期口径统一在 QuoteValidation，这里只做界面侧转发。
 enum DataFreshness {
-    static let sourceName = "东方财富免费公开行情（延迟，非逐笔）"
+    static let sourceName = "腾讯/新浪双源互备交叉验证（价差容忍max(0.01元,较低价×0.1%)；东财第三源仅诊断/专题，延迟非逐笔）"
 
     /// 北京时间是否在A股交易时段（周一至周五 9:30-11:30、13:00-15:00；节假日无法离线判断，按工作日近似）
     static func inTradingHours(_ date: Date = Date()) -> Bool {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let wd = cal.component(.weekday, from: date)
-        guard wd >= 2 && wd <= 6 else { return false }
-        let mins = cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date)
-        return (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900)
+        QuoteValidation.phase(now: date) == .trading
     }
 
-    /// 交易时段内：行情时间距今超过5分钟算过期；行情时间未知也算不可靠。
-    /// 非交易时段：行情停在收盘是正常的，不判过期，但界面要标明数据截至时间。
+    /// 行情时间是否已过期到不可展示：展示口径（交易时段日期非今天/滞后>15分钟、
+    /// 午休与边缘时段只查日期、非交易时段停在最近收盘不判过期；
+    /// 未知/未来>10分钟/过旧>10天任何时段都不可靠）
     static func isStale(quoteTime: Date?, now: Date = Date()) -> Bool {
-        guard inTradingHours(now) else { return false }
-        guard let qt = quoteTime else { return true }
-        return now.timeIntervalSince(qt) > 300
+        QuoteValidation.timeProblem(quoteTime: quoteTime, now: now, use: .display) != nil
+    }
+
+    /// 单只行情是否可按新鲜行情展示（交易时段滞后≤15分钟，不代表可触发）
+    static func canDisplay(_ quote: Quote?, now: Date = Date()) -> Bool {
+        QuoteValidation.canDisplay(quote, now: now)
+    }
+
+    /// 单只行情是否可触发信号/模拟成交：合并结论可信且此刻触发口径复检通过
+    ///（交易时段滞后须≤3分钟；双源冲突、停牌、缓存留存都会被拦下）
+    static func canTrigger(_ quote: Quote?, now: Date = Date()) -> Bool {
+        QuoteValidation.canTrigger(quote, now: now)
+    }
+
+    /// 不可触发的具体原因（可触发为 nil），含刷新后变旧超过3分钟的情况
+    static func triggerProblem(_ quote: Quote?, now: Date = Date()) -> String? {
+        QuoteValidation.triggerProblem(quote, now: now)
     }
 
     static func timeText(_ date: Date?) -> String {
@@ -149,7 +162,8 @@ final class AppViewModel: ObservableObject {
     @Published var news: [NewsItem] = []
     @Published var updatedAt: Date? = nil        // 最近一次成功抓取时间
     @Published var quoteTime: Date? = nil        // 行情本身截至时间（自选里最旧一条，保守口径）
-    @Published var quotesStale: Bool = false     // 交易时段行情过期/未知/刷新失败
+    @Published var quotesStale: Bool = false     // 有自选过期/未知/双源冲突/停牌/缓存/刷新失败
+    @Published var quoteSourceText: String = ""  // 本次实际来源汇总，如「腾讯+新浪双源一致 3只」
     @Published var errorText: String? = nil
     @Published var marketNote: String = ""
     @Published var signals: [SignalItem] = []
@@ -165,14 +179,14 @@ final class AppViewModel: ObservableObject {
         Store.save("accounts", accounts)
     }
 
-    /// 数据状态一句话：来源、数据截至、抓取时间、是否过期
+    /// 数据状态一句话：实际来源、数据截至、抓取时间、是否过期
     var dataStatusText: String {
         let trading = DataFreshness.inTradingHours()
-        var parts = ["来源：\(DataFreshness.sourceName)"]
+        var parts = ["来源：\(quoteSourceText.isEmpty ? DataFreshness.sourceName : quoteSourceText)"]
         parts.append("数据截至 \(DataFreshness.timeText(quoteTime))")
         parts.append("抓取于 \(DataFreshness.timeText(updatedAt))")
         if quotesStale {
-            parts.append("行情已过期：暂停新信号和模拟成交")
+            parts.append("有行情不够新（触发须滞后≤3分钟，展示上限15分钟）/双源冲突/停牌/缓存：暂停新信号和模拟成交")
         } else if trading {
             parts.append("盘中前台约每分钟自动刷新")
         } else {
@@ -183,26 +197,41 @@ final class AppViewModel: ObservableObject {
 
     func refresh() async {
         do {
-            let qs = try await QuoteService.quotes(for: watchlist)
-            guard !qs.isEmpty else { throw URLError(.badServerResponse) }
-            for q in qs { quotes[q.code] = q }
+            let batch = try await QuoteService.quotes(for: watchlist)
+            for q in batch.quotes { quotes[q.code] = q }
+            // 本次没拉到的自选：旧行情标缓存留存只供显示，不算一源、不可触发，
+            // 不能因为上次可信就继续拿它出信号/成交
+            let freshCodes = Set(batch.quotes.map(\.code))
+            for stock in watchlist where !freshCodes.contains(stock.code) {
+                if var old = quotes[stock.code], !old.fromCache {
+                    old.fromCache = true
+                    old.crossNote = "本次未拉到，显示上次缓存（仅供参考，暂停触发）；上次：\(old.source) · \(old.crossNote)"
+                    quotes[stock.code] = old
+                }
+            }
+            quoteSourceText = batch.sourceSummary
             // 同步自选名称
             watchlist = watchlist.map { s in
                 var s = s
                 if let q = quotes[s.code], !q.name.isEmpty { s.name = q.name }
                 return s
             }
-            updatedAt = Date(); errorText = nil
-            // 保守口径：以自选里最旧的行情时间为准；有股票没返回行情也算不可靠
+            updatedAt = Date(); errorText = batch.problemNote
+            // 保守口径：以自选里最旧的行情时间为准；缺失/过期/双源冲突/停牌/缓存都算不可靠
             let times = watchlist.compactMap { quotes[$0.code]?.quoteTime }
             quoteTime = times.min()
-            let missing = watchlist.contains { quotes[$0.code] == nil }
-            quotesStale = missing || DataFreshness.isStale(quoteTime: quoteTime)
-            if missing { errorText = "有自选没拉到行情，显示上次数据" }
+            quotesStale = watchlist.contains { !DataFreshness.canTrigger(quotes[$0.code]) }
         } catch {
-            // 失败不静默沿用旧值当新数据：明确标注，交易时段判过期
-            errorText = "行情刷新失败，显示上次数据（截至 \(DataFreshness.timeText(quoteTime))）"
-            quotesStale = DataFreshness.inTradingHours()
+            // 失败不静默沿用旧值当新数据：全部标缓存只供显示，任何时段都暂停触发
+            for code in Array(quotes.keys) {
+                if var old = quotes[code], !old.fromCache {
+                    old.fromCache = true
+                    old.crossNote = "刷新失败，显示上次缓存（仅供参考，暂停触发）；上次：\(old.source) · \(old.crossNote)"
+                    quotes[code] = old
+                }
+            }
+            errorText = "行情刷新失败，显示上次缓存（截至 \(DataFreshness.timeText(quoteTime))，仅供参考，暂停新信号和模拟成交）"
+            quotesStale = true
         }
         if let idx = try? await QuoteService.indices() { indices = idx }
         news = await QuoteService.fastNews()
@@ -233,15 +262,16 @@ final class AppViewModel: ObservableObject {
         for stock in watchlist {
             if let lines = try? await QuoteService.klines(for: stock, limit: 80), lines.count >= 21 {
                 let sig = Backtester.todaySignal(closes: lines.map(\.close))
-                // 行情过期时不触发新信号：要买/要卖降级为不动并说明
-                let stale = quotesStale
+                // 逐只校验：这只行情滞后>3分钟/双源冲突/停牌/缓存时不触发新信号，要买/要卖降级为不动并说明
+                let q = quotes[stock.code]
+                let stale = !DataFreshness.canTrigger(q)
                 let action = (stale && sig.action != "不动") ? "不动" : sig.action
                 let reason = (stale && sig.action != "不动")
-                    ? "行情已过期（截至 \(DataFreshness.timeText(quoteTime))），暂停触发新信号；原信号：\(sig.reason)"
+                    ? "行情不可触发（\(DataFreshness.triggerProblem(q) ?? "没拉到行情")，截至 \(DataFreshness.timeText(q?.quoteTime))），暂停触发新信号；原信号：\(sig.reason)"
                     : sig.reason
                 out.append(SignalItem(stock: stock, action: action, reason: reason,
                                       asOf: lines.last?.date ?? ""))
-                if !stale, let q = quotes[stock.code], abs(q.changePct) >= 5 {
+                if !stale, let q, abs(q.changePct) >= 5 {
                     addReminder("\(stock.name) 今天\(q.changePct >= 0 ? "涨" : "跌")了\(String(format: "%.1f", abs(q.changePct)))%，留意一下")
                 }
             }
@@ -265,11 +295,12 @@ final class AppViewModel: ObservableObject {
     private var lastTradeKey = ""
     private var lastTradeAt: Date? = nil
 
-    /// 模拟买卖：100股一手，费用近似0.15%（最低5元）。过期行情不成交；每笔留账可追溯。
+    /// 模拟买卖：100股一手，费用近似0.15%（最低5元）。
+    /// 这只行情滞后>3分钟/双源冲突/停牌/缓存时不成交（第三源诊断与谁一致都不放行）；每笔留账含来源可追溯。
     func trade(accountId: UUID, stock: StockRef, lots: Int, buy: Bool) -> String {
         guard let quote = quotes[stock.code], quote.price > 0 else { return "先刷新行情" }
-        if quotesStale {
-            return "行情已过期（截至 \(DataFreshness.timeText(quoteTime))），暂停模拟成交，先刷新行情"
+        if !DataFreshness.canTrigger(quote) {
+            return "行情不可触发（\(DataFreshness.triggerProblem(quote) ?? "已过期")，截至 \(DataFreshness.timeText(quote.quoteTime))），暂停模拟成交，先刷新行情"
         }
         let price = quote.price
         guard let i = accounts.firstIndex(where: { $0.id == accountId }) else { return "账户不存在" }
@@ -305,7 +336,8 @@ final class AppViewModel: ObservableObject {
             side: buy ? "买入（模拟）" : "卖出（模拟）", shares: shares,
             price: price, amount: amount, fee: fee, cashAfter: accounts[i].cash,
             reason: "手动模拟买卖（纸上交易，按延迟行情价成交，真实市场未必能以此价成交）",
-            quoteTimeText: DataFreshness.timeText(quote.quoteTime)), at: 0)
+            quoteTimeText: DataFreshness.timeText(quote.quoteTime),
+            sourceText: "\(quote.source) · \(quote.crossNote)"), at: 0)
         accounts[i].trades = Array(accounts[i].trades.prefix(200))
         lastTradeKey = key; lastTradeAt = Date()
         save()
@@ -702,6 +734,11 @@ struct QuoteRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(stock.name).font(.headline)
                 Text(stock.code).font(.caption).foregroundStyle(t.dim)
+                if let q = vm.quotes[stock.code], !q.source.isEmpty {
+                    Text("\(q.source) · \(q.crossNote) · 截至\(DataFreshness.timeText(q.quoteTime))")
+                        .font(.caption2)
+                        .foregroundStyle(q.trusted ? t.dim : .orange)
+                }
             }
             Spacer()
             if let q = vm.quotes[stock.code] {
@@ -948,7 +985,7 @@ struct PaperView: View {
                                         Spacer()
                                         Text(moneyText(tr.amount)).font(.subheadline)
                                     }
-                                    Text("价 \(String(format: "%.3f", tr.price)) · 费用 \(moneyText(tr.fee)) · 行情截至 \(tr.quoteTimeText) · 成交后现金 \(moneyText(tr.cashAfter))")
+                                    Text("价 \(String(format: "%.3f", tr.price)) · 费用 \(moneyText(tr.fee)) · 行情截至 \(tr.quoteTimeText)\(tr.sourceText.map { " · 来源 \($0)" } ?? "") · 成交后现金 \(moneyText(tr.cashAfter))")
                                         .font(.caption).foregroundStyle(t.dim)
                                     Text(tr.reason).font(.caption).foregroundStyle(t.dim)
                                 }
@@ -1009,11 +1046,11 @@ struct TradeSheet: View {
                 }
                 Stepper("手数：\(lots) 手（\(lots * 100)股）", value: $lots, in: 1...100)
                 if let q = vm.quotes[stock.code] {
-                    Text("现价 \(String(format: "%.3f", q.price))（行情截至 \(DataFreshness.timeText(q.quoteTime))，延迟行情），约 \(moneyText(q.price * Double(lots * 100)))，另加费用约 \(moneyText(max(5, q.price * Double(lots * 100) * 0.0015)))。模拟按此价成交，真实市场未必能以此价成交。")
+                    Text("现价 \(String(format: "%.3f", q.price))（\(q.source) · \(q.crossNote)，行情截至 \(DataFreshness.timeText(q.quoteTime))，延迟行情），约 \(moneyText(q.price * Double(lots * 100)))，另加费用约 \(moneyText(max(5, q.price * Double(lots * 100) * 0.0015)))。模拟按此价成交，真实市场未必能以此价成交。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if vm.quotesStale {
-                    Text("行情已过期，暂停模拟成交。先回首页刷新行情。")
+                if let q = vm.quotes[stock.code], !DataFreshness.canTrigger(q) {
+                    Text("这只行情不可触发（\(DataFreshness.triggerProblem(q) ?? q.crossNote)），暂停模拟成交。先回首页刷新行情。")
                         .font(.caption).foregroundStyle(.orange)
                 }
                 HStack {
@@ -1096,7 +1133,7 @@ struct NewsView: View {
                 NavigationLink("提醒中心 ›") { RemindersView() }.foregroundStyle(t.accent)
             }
             SpaceCard {
-                CardTitle(title: "国际市场", sub: "东财延迟 · 数据截至 \(DataFreshness.timeText(vm.quoteTime))")
+                CardTitle(title: "国际市场", sub: "东财专题（延迟）· 数据截至 \(DataFreshness.timeText(vm.indices.first?.quoteTime))")
                 if vm.indices.isEmpty { Text("下拉刷新").foregroundStyle(t.dim) }
                 ForEach(vm.indices) { q in
                     HStack {
@@ -1110,7 +1147,7 @@ struct NewsView: View {
                 }
             }
             SpaceCard {
-                CardTitle(title: "财经快讯", sub: "东财公开快讯")
+                CardTitle(title: "财经快讯", sub: "东财专题快讯")
                 if vm.news.isEmpty { Text("暂无快讯或拉取失败，下拉重试").foregroundStyle(t.dim) }
                 ForEach(vm.news) { n in
                     VStack(alignment: .leading, spacing: 2) {
