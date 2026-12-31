@@ -2,8 +2,11 @@
 
 独立 App，不连空间：自选、模拟账户、回测、消息面都在 App 里，
 数据存手机本地（和空间不互通，各一份）。免费延迟行情（报价腾讯/新浪双源互备交叉验证，价差容忍 max(0.01元, 两源较低价×0.1%) 同股票空间、不用均价作基准，异常高价不放宽容忍；
-东财第三源只诊断不裁决，冲突仍暂停信号/模拟成交；单源过全校验才可触发，缓存只供显示），
-盘中打开每分钟自动刷新。仅供研究学习，不构成投资建议，不连真实账户。
+东财第三源只诊断不裁决，冲突仍暂停信号/模拟成交；单源过全校验才可触发，缓存只供显示；
+国际/两市成交额/板块走新浪专题，快讯/公告/龙虎榜/解禁/日K走东财专题，与股票空间同口径），
+盘中打开每分钟只自动刷新报价（专题下拉/手动刷新，避免限频）。
+本人研究试用、延迟数据，许可未确认/未获书面授权，不声称已授权；
+仅供研究学习，不构成投资建议，不连真实账户，不对外分发原始行情。
 
 免费签名硬限制（苹果定的）：7 天过期要续签；同一免费 Apple ID 最多 3 个自签 App
 （SideStore 占 1 个、股票量化占 1 个）。过期没续上 App 打不开，数据不丢，续上恢复。
@@ -51,7 +54,9 @@ iloader 新版能装 SideStore，但装完登录若失败，要等 SideStore 更
 4. iOS 大更新后若续签报 pairing 错误：连一次电脑，iloader 重新 Place pairing file。
 
 ## 双源边界用例与测试门禁（维护者）
-`ios/Tests/QuoteValidationBoundaryTests.swift` 共 22 个用例，覆盖价差容忍临界（max(0.01元, 两源较低价×0.1%)，不用均价）、
+`ios/Tests/QuoteValidationBoundaryTests.swift` 共 22 个用例（语义不变），
+`ios/Tests/TopicParserTests.swift` 共 14 个专题解析用例（新浪国际/成交额/板块、数据中心参数、
+北京时间、估值/ROE、备份校验、模拟费用），合计 36 个，覆盖价差容忍临界（max(0.01元, 两源较低价×0.1%)，不用均价）、
 第三源诊断仍暂停、单源全校验、缓存不算一源、时间/停牌/过期临界，以及新鲜度分开同组边界
 （滞后 179/180 秒可触发、181/900 秒只展示、901 秒拦截）。
 `.github/workflows/build-ipa.yml` 已设测试门禁：生成工程后先在 macos-latest 上动态挑一台
@@ -60,7 +65,33 @@ iloader 新版能装 SideStore，但装完登录若失败，要等 SideStore 更
 打 tag 时才发 Release。本地 Linux 无 Xcode 跑不了，不能把静态检查当测试通过；
 以 GitHub Actions 那次运行的测试结果为准，失败时看上传的 `GuPiao-test-results`。
 
-## v1.4.1 相对 v1.3.0 上传 GitHub 清单（完整，照此覆盖上传）
+## v1.4.2 相对 v1.4.1 上传 GitHub 清单（照此覆盖上传）
+版本号：`MARKETING_VERSION 1.4.2`、`CURRENT_PROJECT_VERSION 9`，不要再改。
+修复东财专题真机拉取失败（资金面与情绪等）并全页审计；本地数据模型与备份格式不变，
+报价双源校验与原 22 个测试语义不变。
+
+- 必改：`ios/App/QuoteService.swift`（国际/成交额/板块改新浪；数据中心补 source/client、
+  Referer、HTTP 状态、超时、800ms 限频；涨停池北京时间；日K三节点；估值改数据中心）
+- 必改：`ios/App/App.swift`（许可标注、专题失败保留旧值、自动刷新只刷报价、提醒直达、
+  自选添加反馈/删除确认、回测选股同步、模拟删除确认/费用口径、消息面来源标注）
+- 必改：`ios/App/ExtraViews.swift`（详情/资金情绪/板块/龙虎榜/日历/备份逐页提示与截断修复，
+  备份导入校验与导入前数据恢复）
+- 必改：`ios/App/Models.swift`（BoardItem 成交额/领涨股、MarketMood 来源与问题标注；
+  不动本地持久化模型与备份格式）
+- 必改：`ios/App/WatchlistImport.swift`（OCR 方向映射、读图失败提示、可重选同一张图）
+- 新增：`ios/Tests/TopicParserTests.swift`（14 个专题解析用例）
+- 必改：`ios/project.yml`（1.4.2 build 9）
+- 必改：`source.json`（新增 v1.4.2 条目，下载地址指向 v1.4.2 Release）
+- 必改：`README-最少步骤.md`（本清单）
+- 未改不用传：`.github/workflows/build-ipa.yml`、`ios/App/QuoteValidation.swift`、
+  `ios/App/Backtest.swift`、`ios/Tests/QuoteValidationBoundaryTests.swift`、Assets 图标文件
+
+上传顺序：先推 `main` 等 Actions 测试门禁（36 个用例）通过，再打 tag `v1.4.2` 发 Release；
+测试没过不要打 tag。覆盖安装前先在旧版导出备份，装好再导出并核对账户/自选；
+真机逐页点一遍：首页刷新、自选详情体检/公告、回测、模拟、消息面全部子页、
+更多/备份/主题/截图导入，专题页应能出数据或如实标注哪项暂取不到。
+
+## v1.4.1 相对 v1.3.0 上传 GitHub 清单（历史）（完整，照此覆盖上传）
 版本号已定：`MARKETING_VERSION 1.4.1`、`CURRENT_PROJECT_VERSION 8`，不要再改。
 为防漏传，建议把下面整套文件按原路径覆盖上传到仓库 `x5217613-byte/gu-piao-ios-app`
 （同名覆盖、新文件新建）；其中标「新增/必改」的是 v1.3.0 之后变了的，
@@ -102,7 +133,7 @@ iloader 新版能装 SideStore，但装完登录若失败，要等 SideStore 更
    （如 `git tag v1.4.1 && git push origin v1.4.1`）自动发 Release；
    测试失败不会出 IPA、不会发 Release，不要绕过。
 4. 用户在 SideStore 里看到更新，点 Update 即可，本地数据保留；
-   覆盖安装后按上面「v1.4.1 覆盖安装后验收」先导出备份、核对 4 户。
+   覆盖安装后先导出备份、核对账户与自选（App 与空间数据不互通，各核各的）。
 
 更新源地址：
 `https://raw.githubusercontent.com/x5217613-byte/gu-piao-ios-app/main/source.json`

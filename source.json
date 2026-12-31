@@ -4,10 +4,17 @@
       "bundleIdentifier": "com.rodrigo.gupiao",
       "developerName": "Rodrigo",
       "iconURL": "https://raw.githubusercontent.com/x5217613-byte/gu-piao-ios-app/main/ios/App/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
-      "localizedDescription": "独立App，数据存手机本地。免费延迟行情，仅供研究学习，不构成投资建议。",
+      "localizedDescription": "独立App，数据存手机本地。本人研究试用、延迟数据，许可未确认；仅供研究学习，不构成投资建议。",
       "name": "股票量化",
       "subtitle": "信号 · 自选 · 回测 · 模拟 · 消息面",
       "versions": [
+        {
+          "date": "2026-12-31",
+          "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.4.2/GuPiao-unsigned.ipa",
+          "localizedDescription": "修复东财专题真机拉取失败并全页审计：国际/两市成交额/板块改新浪专题与空间同口径；龙虎榜/融资/估值/解禁走东财数据中心补source/client、Referer、HTTP状态、超时与800ms限频；涨停池日期固定北京时间；日K三节点重试；专题失败保留旧值并标注。首页/自选/回测/模拟/消息面/更多/备份/主题/截图导入逐页修入口、空数据提示、删除确认与截断风险；界面标注本人研究试用、延迟数据、许可未确认。本地数据与备份格式不变，报价双源校验不变。",
+          "minOSVersion": "16.0",
+          "version": "1.4.2"
+        },
         {
           "date": "2026-12-31",
           "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.4.1/GuPiao-unsigned.ipa",
