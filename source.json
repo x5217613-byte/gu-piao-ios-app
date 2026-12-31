@@ -10,6 +10,20 @@
       "versions": [
         {
           "date": "2026-12-31",
+          "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.4.1/GuPiao-unsigned.ipa",
+          "localizedDescription": "双源必改（与空间统一）：价差容忍改 max(0.01元,0.1%)，超限判双源冲突不取平均（取消时间差放宽）；东财第三源只诊断不裁决不补位，冲突仍暂停信号和模拟成交；单源须过全校验（代码/昨收/涨跌幅/成交量未停牌/行情时间），缓存行情只供显示不算一源不可触发；时间/停牌/过期统一（交易时段日期须今天且滞后≤15分钟，午休只查日期，停牌暂停）；补双源边界用例。",
+          "minOSVersion": "16.0",
+          "version": "1.4.1"
+        },
+        {
+          "date": "2026-12-31",
+          "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.4.0/GuPiao-unsigned.ipa",
+          "localizedDescription": "按Orca审核优化数据来源（与空间同步）：报价改腾讯/新浪双源互备交叉验证（一致才触发，冲突请东财第三源裁决，裁决不了暂停信号和模拟成交）；东财降为第三源/专题（K线/板块/龙虎榜/快讯等）；时间戳校验（过期/未知/在未来不触发），界面与成交记录标明实际来源。",
+          "minOSVersion": "16.0",
+          "version": "1.4.0"
+        },
+        {
+          "date": "2026-12-31",
           "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.3.0/GuPiao-unsigned.ipa",
           "localizedDescription": "按GPT+DeepSeek审核优化（与空间同步）：数据可信（来源/数据截至/抓取时间，行情过期暂停新信号和模拟成交）；回测可信（结论先行、基准对比、样本外参考、口径披露）；模拟账可追溯（每笔成交记录+对账）+备份导出/导入恢复。",
           "minOSVersion": "16.0",
