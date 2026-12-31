@@ -1395,7 +1395,7 @@ struct WatchlistView: View {
                     NavigationLink { HoldingsView() } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "briefcase")
-                            Text("我的持仓").font(.body.bold())
+                            Text("持仓").font(.body.bold())
                             Text("截图导入 · 市值/浮盈亏").font(.footnote).foregroundStyle(t.dim)
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(t.dim)
@@ -1404,7 +1404,7 @@ struct WatchlistView: View {
                     .foregroundStyle(.primary)
                 }
                 SpaceCard {
-                    CardTitle(title: "我的自选", sub: "点开看详情 · 长按删除")
+                    CardTitle(title: "自选", sub: "点开看详情 · 长按删除")
                     Picker("市场", selection: $marketFilter) {
                         Text("A股").tag(StockMarket.a)
                         Text("港股").tag(StockMarket.hk)
@@ -1643,7 +1643,7 @@ struct PaperView: View {
                 TradeReviewCard()
                 SpaceCard {
                     NavigationLink { HoldingsView() } label: {
-                        IconRow(icon: "briefcase", title: "我的持仓",
+                        IconRow(icon: "briefcase", title: "持仓",
                                 sub: vm.holdings.isEmpty ? "截图导入，逐只核对确认"
                                     : "已记 \(vm.holdings.count) 只 · 市值/浮盈亏分币种")
                     }.buttonStyle(.plain)
