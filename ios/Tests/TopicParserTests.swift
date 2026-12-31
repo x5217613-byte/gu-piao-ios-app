@@ -210,6 +210,31 @@ final class TopicParserTests: XCTestCase {
              "BILLBOARD_NET_AMT": 999_000_000],
         ])
         XCTAssertEqual(bill.map(\.code), ["000001", "600519"], "只留最近交易日并按净买入降序")
+        // 同股多原因合并：原因去重拼接，净额取绝对值最大一条、不相加
+        let merged = QuoteService.parseBillboardRows([
+            ["SECURITY_CODE": "000938", "SECURITY_NAME_ABBR": "紫光股份",
+             "TRADE_DATE": "2026-12-31", "EXPLANATION": "三日涨幅偏离20%",
+             "BILLBOARD_NET_AMT": 1_000_000_000],
+            ["SECURITY_CODE": "000938", "SECURITY_NAME_ABBR": "紫光股份",
+             "TRADE_DATE": "2026-12-31", "EXPLANATION": "日涨幅偏离7%",
+             "BILLBOARD_NET_AMT": 600_000_000],
+            ["SECURITY_CODE": "000938", "SECURITY_NAME_ABBR": "紫光股份",
+             "TRADE_DATE": "2026-12-31", "EXPLANATION": "日涨幅偏离7%",
+             "BILLBOARD_NET_AMT": 600_000_000],
+        ])
+        XCTAssertEqual(merged.count, 1, "同股只留一条")
+        XCTAssertEqual(merged.first?.netAmt ?? 0, 1_000_000_000, accuracy: 1,
+                       "净额取最大一条，不相加成16亿")
+        XCTAssertEqual(merged.first?.reason, "三日涨幅偏离20%；日涨幅偏离7%")
+        // 数据中心旧版备用 URL 与板块备用节点齐备
+        let legacy = QuoteService.datacenterLegacyURLString(
+            host: "datacenter.eastmoney.com", reportName: "RPT_LIFT_STAGE",
+            columns: "SECURITY_CODE,FREE_DATE", filter: "(FREE_DATE>='2026-12-31')",
+            sortColumns: "FREE_DATE,LIFT_MARKET_CAP", sortTypes: "1,-1", pageSize: 200)
+        XCTAssertTrue(legacy?.contains("/api/data/get?type=RPT_LIFT_STAGE") ?? false)
+        XCTAssertTrue(legacy?.contains("st=FREE_DATE") ?? false)
+        XCTAssertEqual(QuoteService.boardURLs.count, 4)
+        XCTAssertTrue(QuoteService.boardURLs.contains { $0.contains("money.finance.sina.com.cn") })
         let lift = QuoteService.parseLiftRows([
             ["SECURITY_NAME_ABBR": "甲公司", "FREE_DATE": "2027-01-05", "LIFT_MARKET_CAP": 200_000],
             ["SECURITY_NAME_ABBR": "乙公司", "FREE_DATE": "2027-01-05", "LIFT_MARKET_CAP": 100_000],
