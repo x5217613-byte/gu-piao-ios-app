@@ -62,7 +62,7 @@ enum PositionSizer {
         return PositionSizeResult(
             lots: 0, shares: 0, amount: 0, buyFee: 0, totalCost: 0,
             lossAtInvalidation: 0, riskBudget: budget,
-            note: "\(market == .hk && confirmedLotSize == nil ? "情景估算（假设100股一手，与正式模拟账分开）：" : "")按这个风险预算连一手都装不下（\(lot)股一手取整、费用计入后超预算或超总资金）。只是测算，不是买卖建议。")
+            note: "\(market == .hk && confirmedLotSize == nil ? "情景估算（假设100股一手、保守口径，与正式模拟账分开，不驱动模拟成交）：" : "")\(market == .hk && confirmedLotSize != nil ? "每手已由你确认。" : "")按这个风险预算连一手都装不下（\(lot)股一手取整、费用估算计入后超预算或超总资金）。只是测算，不是买卖建议。")
     }
 }
 
