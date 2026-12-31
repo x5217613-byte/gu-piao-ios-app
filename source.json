@@ -10,6 +10,13 @@
       "versions": [
         {
           "date": "2026-12-31",
+          "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.3.0/GuPiao-unsigned.ipa",
+          "localizedDescription": "按GPT+DeepSeek审核优化（与空间同步）：数据可信（来源/数据截至/抓取时间，行情过期暂停新信号和模拟成交）；回测可信（结论先行、基准对比、样本外参考、口径披露）；模拟账可追溯（每笔成交记录+对账）+备份导出/导入恢复。",
+          "minOSVersion": "16.0",
+          "version": "1.3.0"
+        },
+        {
+          "date": "2026-12-31",
           "downloadURL": "https://github.com/x5217613-byte/gu-piao-ios-app/releases/download/v1.2.2/GuPiao-unsigned.ipa",
           "localizedDescription": "同步空间最新修复：模拟账户标题完整显示不截断；与空间功能界面一致（截图导入、换颜色、准实时刷新）。",
           "minOSVersion": "16.0",
