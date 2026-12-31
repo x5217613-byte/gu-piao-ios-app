@@ -169,9 +169,9 @@ enum QuoteService {
             }
             let data: Body?
         }
-        let resp = try JSONDecoder().decode(Resp.self, from: data)
+        let decoded = try JSONDecoder().decode(Resp.self, from: data)
         var out: [String: Quote] = [:]
-        for d in resp.data?.diff ?? [] {
+        for d in decoded.data?.diff ?? [] {
             // 价格缺失/为0视为诊断不可用，不拿0价覆盖旧行情
             guard let price = d.f2, price > 0 else { continue }
             let qt = (d.f124 ?? 0) > 0 ? Date(timeIntervalSince1970: d.f124 ?? 0) : nil
