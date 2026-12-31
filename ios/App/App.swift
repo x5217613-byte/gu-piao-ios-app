@@ -253,9 +253,8 @@ final class AppViewModel: ObservableObject {
 
     /// 自定义价格提醒评估：行情新鲜且双源校验通过（canTrigger）才触发，
     /// 过期/冲突/时间未知/缓存不触发也不重新布防；触发进提醒中心且不重复。
-    func evaluatePriceAlerts() {
+    func evaluatePriceAlerts(now: Date = Date()) {
         // 仅App前台刷新/检查时评估；后台不保证提醒。每次检查都记时间与原因。
-        let now = Date()
         priceAlertLastCheckedAt = now
         var changed = false
         for i in priceAlerts.indices {
@@ -271,8 +270,8 @@ final class AppViewModel: ObservableObject {
                 alert.stateNote = "数据异常暂停：没拉到行情，本次没检查成；行情恢复后下次前台刷新再查，不用重建规则"
                 priceAlerts[i] = alert; changed = true; continue
             }
-            if !DataFreshness.canTrigger(q) {
-                alert.stateNote = "数据异常暂停：行情不可触发（\(DataFreshness.triggerProblem(q) ?? q.crossNote)），本次不提醒；行情恢复后下次前台刷新再查，不用重建规则"
+            if !DataFreshness.canTrigger(q, now: now) {
+                alert.stateNote = "数据异常暂停：行情不可触发（\(DataFreshness.triggerProblem(q, now: now) ?? q.crossNote)），本次不提醒；行情恢复后下次前台刷新再查，不用重建规则"
                 priceAlerts[i] = alert; changed = true; continue
             }
             let result = PriceAlertEngine.evaluate(
@@ -528,7 +527,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func accountValue(_ a: PaperAccount) -> Double {
-        a.cash + a.positions.reduce(0) { $0 + Double($1.shares) * (quotes[$1.id]?.price ?? $1.cost) }
+        a.cash + a.positions.reduce(0) { $0 + Double($1.shares) * (QuoteValidation.currentPrice(quotes[$1.id]) ?? $1.cost) }
     }
 
     private var lastTradeKey = ""
@@ -548,10 +547,10 @@ final class AppViewModel: ObservableObject {
     /// 模拟买卖：A股100股一手；港股每手未确认前暂停成交并进提醒（不按100股冒充），
     /// 确认后按确认值成交，港币计价、费用分项逐笔计。逐笔扣费留账。
     /// 这只行情滞后>3分钟/双源冲突/停牌/缓存时不成交（第三源诊断与谁一致都不放行）；每笔留账含来源可追溯。
-    func trade(accountId: UUID, stock: StockRef, lots: Int, buy: Bool) -> String {
+    func trade(accountId: UUID, stock: StockRef, lots: Int, buy: Bool, now: Date = Date()) -> String {
         guard let quote = quotes[stock.id], quote.price > 0 else { return "先刷新行情" }
-        if !DataFreshness.canTrigger(quote) {
-            return "行情不可触发（\(DataFreshness.triggerProblem(quote) ?? "已过期")，截至 \(DataFreshness.timeText(quote.quoteTime))），暂停模拟成交，先刷新行情"
+        if !DataFreshness.canTrigger(quote, now: now) {
+            return "行情不可触发（\(DataFreshness.triggerProblem(quote, now: now) ?? "已过期")，截至 \(DataFreshness.timeText(quote.quoteTime))），暂停模拟成交，先刷新行情"
         }
         if let pause = lotPauseReason(for: stock) {
             addReminder("模拟暂停：\(pause)",
@@ -1063,7 +1062,7 @@ struct HomeView: View {
                                 sub: "去模拟页新建一个跑几周", chevron: false)
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("总资产").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                            Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                             Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
                                 .font(UIStyle.keyNumberFont)
                             Text("累计模拟盈亏 \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
@@ -1255,7 +1254,7 @@ struct PnlBoard: View {
         VStack(alignment: .leading, spacing: 0) {
             if showTotal {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("总资产").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                    Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                     Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
                         .font(UIStyle.keyNumberFont)
                     Text("累计模拟盈亏 \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
@@ -1601,7 +1600,7 @@ struct PaperView: View {
                 }
                 SpaceCard {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("总资产").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                        Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                         Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
                             .font(UIStyle.keyNumberFont)
                     }
@@ -1666,7 +1665,7 @@ struct PaperView: View {
                             }.foregroundStyle(.primary)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("总资产").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                            Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                             Text("¥\(moneyText(v).replacingOccurrences(of: "元", with: ""))")
                                 .font(UIStyle.keyNumberFont)
                         }

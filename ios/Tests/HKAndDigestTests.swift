@@ -134,6 +134,9 @@ final class HKAndDigestTests: XCTestCase {
         XCTAssertEqual(s["HK:00700"]?.price ?? 0, 460.6, accuracy: 1e-9)
         XCTAssertEqual(s["HK:00700"]?.prevClose ?? 0, 455, accuracy: 1e-9)
         XCTAssertNotNil(s["HK:00700"]?.quoteTime)
+        XCTAssertEqual(s["HK:00700"]?.open, 456)
+        XCTAssertEqual(s["HK:00700"]?.high, 462)
+        XCTAssertEqual(s["HK:00700"]?.low, 454)
     }
 
     func testHKQuoteValidationGuards() {
