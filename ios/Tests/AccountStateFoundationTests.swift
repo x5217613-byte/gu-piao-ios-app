@@ -24,7 +24,8 @@ final class AccountStateFoundationTests: XCTestCase {
         let url = directory.appendingPathComponent("state.json")
         let store = AtomicAccountStateFile(url: url)
         let account = PaperAccount(name: "isolated", cash: 100000, principal: 100000)
-        let state = AccountStatePackage.legacyPreview(accounts: [account], now: Date())
+        var state = AccountStatePackage.legacyPreview(accounts: [account], now: Date())
+        state.safety[account.id]?.pauseReason = "known data anomaly"
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "预览/取消不写入")
         let first = try await store.commit(state, expectedRevision: 0, requestID: "R")
         let before = try Data(contentsOf: url)

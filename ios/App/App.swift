@@ -315,15 +315,14 @@ final class AppViewModel: ObservableObject {
     }
 
     /// 持仓导入落库（用户已逐只核对勾选确认）：重复股票更新股数/成本
-    func upsertHoldings(_ new: [Position]) {
-        for h in new {
-            if let i = holdings.firstIndex(where: { $0.id == h.id }) {
-                holdings[i] = h
-            } else {
-                holdings.append(h)
+    @discardableResult
+    func upsertHoldings(_ new: [Position]) -> Bool {
+        commitLedger { state in
+            for h in new {
+                if let i = state.holdings.firstIndex(where: { $0.id == h.id }) { state.holdings[i] = h }
+                else { state.holdings.append(h) }
             }
         }
-        save()
     }
 
     /// 自定义价格提醒评估：行情新鲜且双源校验通过（canTrigger）才触发，
@@ -614,7 +613,22 @@ final class AppViewModel: ObservableObject {
     }
 
     func accountValue(_ a: PaperAccount) -> Double {
-        a.cash + a.positions.reduce(0) { $0 + Double($1.shares) * (QuoteValidation.currentPrice(quotes[$1.id]) ?? $1.cost) }
+        guard accountSafety[a.id]?.migration == .confirmed,
+              a.positions.allSatisfy({ QuoteValidation.currentPrice(quotes[$0.id]) != nil }) else { return .nan }
+        return a.cash + a.positions.reduce(0) { $0 + Double($1.shares) * (QuoteValidation.currentPrice(quotes[$1.id]) ?? 0) }
+    }
+    var aggregateAccountValue: Double {
+        guard accounts.allSatisfy({ accountSafety[$0.id]?.currency == "CNY" }),
+              accounts.allSatisfy({ accountSafety[$0.id]?.migration == .confirmed }) else { return .nan }
+        return accounts.reduce(0) { $0 + accountValue($1) }
+    }
+    var aggregateAccountCash: Double {
+        guard aggregateAccountValue.isFinite else { return .nan }
+        return accounts.reduce(0) { $0 + $1.cash }
+    }
+    func accountMoney(_ amount: Double, account: PaperAccount) -> String {
+        guard let currency = accountSafety[account.id]?.currency else { return "币种待核对" }
+        return currency + " " + moneyText(amount).replacingOccurrences(of: "元", with: "")
     }
 
     private var lastTradeKey = ""
@@ -833,8 +847,9 @@ extension AppTheme {
     var primaryText: Color { self == .light ? Color(red: 0.078, green: 0.129, blue: 0.239) : Color(red: 0.910, green: 0.933, blue: 0.973) }
 }
 
-func pctText(_ v: Double) -> String { String(format: "%+.2f%%", v) }
+func pctText(_ v: Double) -> String { v.isFinite ? String(format: "%+.2f%%", v) : "待建立基线" }
 func moneyText(_ v: Double) -> String {
+    guard v.isFinite else { return "待有效估值/基线" }
     let f = NumberFormatter(); f.numberStyle = .decimal; f.maximumFractionDigits = 0
     return (f.string(from: NSNumber(value: v)) ?? String(format: "%.0f", v)) + "元"
 }
@@ -1043,9 +1058,9 @@ struct HomeView: View {
         let digest = digestInput
         let headlines = TodayDigest.headlines(digest)
         let glance = Array(vm.watchlist.filter { $0.market == glanceMarket }.prefix(3))
-        let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
+        let total = vm.aggregateAccountValue
         let principal = vm.accounts.reduce(0) { $0 + $1.principal }
-        let pnl = total - principal
+        let pnl = Double.nan
         NavigationStack {
             PageScroll {
                 // 顶部照稿：日期大字 + 市场状态胶囊 + 行情时间，无空标题
@@ -1167,7 +1182,7 @@ struct HomeView: View {
                         Divider().overlay(t.border)
                         VStack(spacing: 0) {
                             ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
-                                let v = vm.accountValue(a); let p = v - a.principal
+                                let v = vm.accountValue(a); let p = Double.nan
                                 if i > 0 { Divider().overlay(t.border) }
                                 Button { tab = 3 } label: {
                                     HStack(spacing: 12) {
@@ -1232,9 +1247,9 @@ struct HomeView: View {
 
     /// 今日要点组装输入：只用已有数据，缺项由 TodayDigest 如实标注暂取不到
     private var digestInput: TodayDigestInput {
-        let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
+        let total = vm.aggregateAccountValue
         let principal = vm.accounts.reduce(0) { $0 + $1.principal }
-        let pnl = total - principal
+        let pnl = Double.nan
         var input = TodayDigestInput()
         input.marketNote = vm.marketNote
         if let q = vm.quotes["A:510300"], DataFreshness.canDisplay(q) {
@@ -1265,7 +1280,7 @@ struct HomeView: View {
         }
         input.signalProblem = vm.signalProblem
         input.accounts = vm.accounts.map { a in
-            let v = vm.accountValue(a); let p = v - a.principal
+            let v = vm.accountValue(a); let p = Double.nan
             return DigestAccountLine(
                 name: a.name, valueText: moneyText(v),
                 pnlText: "\(p >= 0 ? "赚" : "亏") \(moneyText(abs(p)))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）",
@@ -1344,9 +1359,9 @@ struct PnlBoard: View {
     var showTotal = true
     var body: some View {
         let t = AppTheme.current(raw)
-        let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
+        let total = vm.aggregateAccountValue
         let principal = vm.accounts.reduce(0) { $0 + $1.principal }
-        let pnl = total - principal
+        let pnl = Double.nan
         VStack(alignment: .leading, spacing: 0) {
             if showTotal {
                 VStack(alignment: .leading, spacing: 4) {
@@ -1359,7 +1374,7 @@ struct PnlBoard: View {
                 .padding(.bottom, 8)
             }
             ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
-                let v = vm.accountValue(a); let p = v - a.principal
+                let v = vm.accountValue(a); let p = Double.nan
                 if i > 0 { Divider().overlay(t.border) }
                 HStack(spacing: 12) {
                     Text("#\(i + 1)").font(.system(size: 13, weight: .bold))
@@ -1459,7 +1474,7 @@ struct WatchlistView: View {
                                 if vm.watchlist.contains(where: { $0.id == ref.id }) {
                                     addNote = "\(ref.name)（\(ref.displayCode) · \(ref.market.badge)）已经在自选里了"
                                 } else {
-                                    vm.watchlist.append(ref); vm.save(); newCode = ""
+                                    if vm.commitLedger(change: { $0.watchlist.append(ref) }) { newCode = "" }
                                     addNote = "已添加 \(ref.name)（\(ref.displayCode) · \(ref.market.badge)），正在刷新行情"
                                     await vm.refresh()
                                 }
@@ -1532,7 +1547,7 @@ struct WatchlistView: View {
                 Button("取消", role: .cancel) { pendingDelete = nil }
                 Button("删除", role: .destructive) {
                     if let s = pendingDelete {
-                        vm.watchlist.removeAll { $0.id == s.id }; vm.save()
+                        _ = vm.commitLedger { state in state.watchlist.removeAll { $0.id == s.id } }
                     }
                     pendingDelete = nil
                 }
@@ -1682,9 +1697,9 @@ struct PaperView: View {
     @State private var pendingDeleteAccount: PaperAccount? = nil
     var body: some View {
         let t = AppTheme.current(raw)
-        let total = vm.accounts.reduce(0) { $0 + vm.accountValue($1) }
+        let total = vm.aggregateAccountValue
         let principal = vm.accounts.reduce(0) { $0 + $1.principal }
-        let pnl = total - principal
+        let pnl = Double.nan
         let heldCount = vm.accounts.reduce(0) { $0 + $1.positions.count }
         let pausedHK = vm.watchlist.filter { vm.lotPauseReason(for: $0) != nil }
         NavigationStack {
@@ -1704,13 +1719,13 @@ struct PaperView: View {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("可用现金").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                            Text("¥\(moneyText(vm.accounts.reduce(0) { $0 + $1.cash }).replacingOccurrences(of: "元", with: ""))")
+                            Text("¥\(moneyText(vm.aggregateAccountCash).replacingOccurrences(of: "元", with: ""))")
                                 .font(UIStyle.priceFont)
                         }
                         Rectangle().fill(t.border).frame(width: 1, height: 52)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("持仓市值").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                            Text("¥\(moneyText(total - vm.accounts.reduce(0) { $0 + $1.cash }).replacingOccurrences(of: "元", with: ""))")
+                            Text("¥\(moneyText(total - vm.aggregateAccountCash).replacingOccurrences(of: "元", with: ""))")
                                 .font(UIStyle.priceFont)
                         }
                         Spacer()
@@ -1745,7 +1760,7 @@ struct PaperView: View {
                 }
                 if let error = vm.ledgerError { Text(error).foregroundStyle(.red) }
                 ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
-                    let v = vm.accountValue(a); let p = v - a.principal
+                    let v = vm.accountValue(a); let p = Double.nan
                     SpaceCard {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading) {
@@ -1766,29 +1781,29 @@ struct PaperView: View {
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                            Text("¥\(moneyText(v).replacingOccurrences(of: "元", with: ""))")
+                            Text("\(vm.accountMoney(v, account: a).replacingOccurrences(of: "元", with: ""))")
                                 .font(UIStyle.keyNumberFont)
                         }
                         Divider().overlay(t.border)
                         HStack(alignment: .top, spacing: 16) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("可用现金").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                                Text("¥\(moneyText(a.cash).replacingOccurrences(of: "元", with: ""))").font(UIStyle.priceFont)
+                                Text("\(vm.accountMoney(a.cash, account: a).replacingOccurrences(of: "元", with: ""))").font(UIStyle.priceFont)
                             }
                             Rectangle().fill(t.border).frame(width: 1, height: 52)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("持仓市值").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                                Text("¥\(moneyText(v - a.cash).replacingOccurrences(of: "元", with: ""))").font(UIStyle.priceFont)
+                                Text("\(vm.accountMoney(v - a.cash, account: a).replacingOccurrences(of: "元", with: ""))").font(UIStyle.priceFont)
                             }
                             Spacer()
                         }
                         HStack(spacing: 12) {
                             Text("参考账面差额（非策略收益）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                            Text("\(p >= 0 ? "+" : "−")¥\(moneyText(abs(p)).replacingOccurrences(of: "元", with: ""))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
+                            Text("\(p >= 0 ? "+" : "−")\(vm.accountMoney(abs(p), account: a).replacingOccurrences(of: "元", with: ""))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
                                 .font(.system(size: 17, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(t.changeColor(p))
                             Spacer()
-                            Text("本金 \(moneyText(a.principal))").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                            Text("本金 \(vm.accountMoney(a.principal, account: a))").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                         }
                         Divider().overlay(t.border)
                         Text("当前持仓").font(UIStyle.sectionFont)
@@ -1828,7 +1843,7 @@ struct PaperView: View {
                         }
                         DisclosureGroup {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("对账：现金 \(moneyText(a.cash)) + 持仓市值 \(moneyText(v - a.cash)) = 总资产 \(moneyText(v))；本金 \(moneyText(a.principal)) \(p >= 0 ? "+" : "−") 盈亏 \(moneyText(abs(p)))。")
+                                Text("对账：现金 \(vm.accountMoney(a.cash, account: a)) + 持仓市值 \(vm.accountMoney(v - a.cash, account: a)) = 总资产 \(vm.accountMoney(v, account: a))；本金 \(vm.accountMoney(a.principal, account: a)) \(p >= 0 ? "+" : "−") 盈亏 \(vm.accountMoney(abs(p), account: a))。")
                                     .font(UIStyle.metaFont).foregroundStyle(t.dim)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if a.trades.isEmpty {
@@ -1840,9 +1855,9 @@ struct PaperView: View {
                                             Text("\(tr.side) \(tr.name) \(tr.shares)股")
                                                 .font(UIStyle.secondaryFont.weight(.semibold))
                                             Spacer()
-                                            Text(moneyText(tr.amount)).font(UIStyle.secondaryFont)
+                                            Text(vm.accountMoney(tr.amount, account: a)).font(UIStyle.secondaryFont)
                                         }
-                                        Text("价 \(String(format: "%.3f", tr.price)) · 费用 \(moneyText(tr.fee)) · 行情截至 \(tr.quoteTimeText)\(tr.sourceText.map { " · 来源 \($0)" } ?? "") · 成交后现金 \(moneyText(tr.cashAfter))")
+                                        Text("价 \(String(format: "%.3f", tr.price)) · 费用 \(vm.accountMoney(tr.fee, account: a)) · 行情截至 \(tr.quoteTimeText)\(tr.sourceText.map { " · 来源 \($0)" } ?? "") · 成交后现金 \(vm.accountMoney(tr.cashAfter, account: a))")
                                             .font(UIStyle.metaFont).foregroundStyle(t.dim)
                                             .fixedSize(horizontal: false, vertical: true)
                                         Text(tr.reason).font(UIStyle.metaFont).foregroundStyle(t.dim)

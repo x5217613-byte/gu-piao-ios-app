@@ -332,8 +332,7 @@ private struct HoldingRowView: View {
                     note = ""
                 }.font(.caption)
                 Button("删除", role: .destructive) {
-                    vm.holdings.removeAll { $0.id == h.id }
-                    vm.save()
+                    _ = vm.commitLedger { state in state.holdings.removeAll { $0.id == h.id } }
                 }.font(.caption)
             }
             if editing {
@@ -345,10 +344,14 @@ private struct HoldingRowView: View {
                             code: h.code, market: h.market,
                             sharesText: sharesText, costText: costText) {
                             note = problem
-                        } else if let i = vm.holdings.firstIndex(where: { $0.id == h.id }) {
-                            vm.holdings[i].shares = Int(sharesText.replacingOccurrences(of: ",", with: "")) ?? h.shares
-                            vm.holdings[i].cost = Double(costText) ?? h.cost
-                            vm.save(); editing = false
+                        } else {
+                            let ok = vm.commitLedger { state in
+                                if let i = state.holdings.firstIndex(where: { $0.id == h.id }) {
+                                    state.holdings[i].shares = Int(sharesText.replacingOccurrences(of: ",", with: "")) ?? h.shares
+                                    state.holdings[i].cost = Double(costText) ?? h.cost
+                                }
+                            }
+                            if ok { editing = false } else { note = vm.ledgerError ?? "未保存" }
                         }
                     }.font(.body.bold())
                 }
@@ -549,7 +552,7 @@ struct HoldingImportView: View {
                 shares: Int(cand.sharesText.replacingOccurrences(of: ",", with: "")) ?? 0,
                 cost: Double(cand.costText) ?? 0, market: market))
         }
-        vm.upsertHoldings(holdings)
+        guard vm.upsertHoldings(holdings) else { message = vm.ledgerError ?? "未导入"; return }
         message = "已导入 \(holdings.count) 只持仓（重复的已更新股数/成本），正在刷新行情。"
         candidates = []
         Task { await vm.refresh() }

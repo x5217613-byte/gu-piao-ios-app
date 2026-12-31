@@ -300,7 +300,7 @@ struct StockDetailView: View {
             HStack(spacing: 12) {
                 Button(vm.watchlist.contains { $0.id == stock.id } ? "已在自选" : "加入自选") {
                     if !vm.watchlist.contains(where: { $0.id == stock.id }) {
-                        vm.watchlist.append(stock); vm.save()
+                        _ = vm.commitLedger { $0.watchlist.append(stock) }
                     }
                 }
                 .font(UIStyle.bodySemibold).foregroundStyle(t.accent)

@@ -149,6 +149,13 @@ struct AccountSafetyReviewView: View {
     var body: some View {
         Form {
             Text("核对原账户市场和币种。混市场账户保留原账，只读待核对，不自动拆户或换汇。")
+            if let account = vm.accounts.first(where: { $0.id == accountID }) {
+                Text("原现金 \(account.cash) · 原本金 \(account.principal)（未确认前不赋予币种）")
+                ForEach(account.positions) { position in
+                    Text("\(position.market.rawValue) \(position.code) · \(position.shares)股 · 原成本\(position.cost)")
+                }
+                Text("原流水\(account.trades.count)笔，原值保留")
+            }
             Picker("市场币种", selection: $market) {
                 Text("A股 · CNY").tag(StockMarket.a)
                 Text("港股 · HKD").tag(StockMarket.hk)

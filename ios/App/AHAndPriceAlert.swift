@@ -259,16 +259,16 @@ struct PriceAlertsCard: View {
                     Toggle("", isOn: Binding(
                         get: { alert.enabled },
                         set: { on in
-                            if let i = vm.priceAlerts.firstIndex(where: { $0.id == alert.id }) {
-                                vm.priceAlerts[i].enabled = on
-                                if on { vm.priceAlerts[i].armed = true } // 重开即重新布防
-                                vm.save()
+                            _ = vm.commitLedger { state in
+                                if let i = state.priceAlerts.firstIndex(where: { $0.id == alert.id }) {
+                                    state.priceAlerts[i].enabled = on
+                                    if on { state.priceAlerts[i].armed = true }
+                                }
                             }
                         }))
                         .labelsHidden()
                     Button("删除", role: .destructive) {
-                        vm.priceAlerts.removeAll { $0.id == alert.id }
-                        vm.save()
+                        _ = vm.commitLedger { state in state.priceAlerts.removeAll { $0.id == alert.id } }
                     }.font(.caption)
                 }
                 .padding(.vertical, 2)
@@ -286,7 +286,7 @@ struct PriceAlertsCard: View {
                         .textFieldStyle(.roundedBorder)
                     Button("添加") { add(stock: stock) }.font(.body.bold())
                 }
-                if let q = vm.quotes[stock.id] {
+                if let q = vm.quotes[stock.id], DataFreshness.canDisplay(q) {
                     Text("现价 \(String(format: "%.3f", q.price))\(stock.market.currencyName)（\(q.source) · \(q.crossNote)，行情截至 \(DataFreshness.timeText(q.quoteTime))）。仅App前台刷新/检查时触发，后台可能不提醒；触发后不重复提醒，价格回到另一侧重新布防；可关可删。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -301,10 +301,9 @@ struct PriceAlertsCard: View {
             msg = "提醒价填大于0的数字"
             return
         }
-        vm.priceAlerts.append(PriceAlert(
-            code: stock.code, name: stock.name, market: stock.market,
-            direction: direction, targetPrice: target))
-        vm.save()
-        targetText = ""; msg = ""
+        let alert = PriceAlert(code: stock.code, name: stock.name, market: stock.market,
+                               direction: direction, targetPrice: target)
+        if vm.commitLedger(change: { $0.priceAlerts.append(alert) }) { targetText = ""; msg = "" }
+        else { msg = vm.ledgerError ?? "未保存" }
     }
 }

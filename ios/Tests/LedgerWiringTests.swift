@@ -3,6 +3,33 @@ import XCTest
 
 @MainActor
 final class LedgerWiringTests: XCTestCase {
+    func testDiskFailureRollsBackAndTwoOwnersRejectStaleRevision() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "test.failure.\(UUID().uuidString)"))
+        let url = directory.appendingPathComponent("state.json")
+        var fail = false
+        let account = PaperAccount(name: "fixture", cash: 100000, principal: 100000)
+        let first = try LedgerSession(url: url, defaults: defaults, initialAccounts: [account], writer: { data, url in
+            if fail { throw StateError.invalid }
+            try data.write(to: url, options: .atomic)
+        })
+        let second = try LedgerSession(url: url, defaults: defaults, initialAccounts: [])
+        let before = try Data(contentsOf: url)
+        fail = true
+        XCTAssertThrowsError(try first.commit(expected: 0, requestID: "R") { $0.accounts[0].cash -= 100 })
+        XCTAssertEqual(first.state.accounts[0].cash, 100000)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        fail = false
+        try first.commit(expected: 0, requestID: "R") { $0.accounts[0].cash -= 100 }
+        let committed = try Data(contentsOf: url)
+        XCTAssertThrowsError(try second.commit(expected: 0, requestID: "S") { $0.accounts[0].cash -= 100 })
+        XCTAssertEqual(try Data(contentsOf: url), committed)
+        try second.commit(expected: 0, requestID: "R") { $0.accounts[0].cash -= 100 }
+        XCTAssertEqual(second.state.accounts[0].cash, 99900)
+        XCTAssertEqual(try Data(contentsOf: url), committed)
+    }
+
     private func model() throws -> (AppViewModel, URL, UserDefaults) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "test.ledger.\(UUID().uuidString)"))

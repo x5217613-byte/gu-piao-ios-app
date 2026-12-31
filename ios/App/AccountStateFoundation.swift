@@ -6,7 +6,7 @@ struct AccountSafetyState: Codable {
     var market: StockMarket? = nil
     var currency: String? = nil
     var migration: Migration = .pendingReview
-    var pauseReason: String? = "旧账待核对"
+    var pauseReason: String? = nil // migration review and data-anomaly pause are orthogonal.
     var baselineAt: Date? = nil
     var pausedAt: Date? = nil
     var resumeAfter: Date? = nil
@@ -87,10 +87,13 @@ struct AccountStatePackage: Codable {
 @MainActor
 final class LedgerSession {
     private let url: URL
+    private let writer: (Data, URL) throws -> Void
     private(set) var state: AccountStatePackage
 
-    init(url: URL, defaults: UserDefaults, initialAccounts: [PaperAccount]) throws {
+    init(url: URL, defaults: UserDefaults, initialAccounts: [PaperAccount],
+         writer: @escaping (Data, URL) throws -> Void = { data, url in try data.write(to: url, options: .atomic) }) throws {
         self.url = url
+        self.writer = writer
         if FileManager.default.fileExists(atPath: url.path) {
             state = try JSONDecoder().decode(AccountStatePackage.self, from: Data(contentsOf: url))
             try state.validate()
@@ -122,7 +125,7 @@ final class LedgerSession {
         }
         try state.validate()
         let bytes = try JSONEncoder().encode(state)
-        try bytes.write(to: url, options: .atomic)
+        try writer(bytes, url)
         let reread = try JSONDecoder().decode(AccountStatePackage.self, from: Data(contentsOf: url))
         try reread.validate()
     }
@@ -138,7 +141,7 @@ final class LedgerSession {
         next.revision = state.revision + 1
         next.processedRequestIDs.insert(requestID)
         try next.validate()
-        try JSONEncoder().encode(next).write(to: url, options: .atomic)
+        try writer(JSONEncoder().encode(next), url)
         state = next
     }
 }

@@ -292,7 +292,7 @@ enum QuoteValidation {
         q.source = source
         q.crossNote = note
         q.trusted = trusted
-        q.currentPriceValid = !source.contains("仅诊断") && problem(q, now: q.fetchedAt, use: .display) == nil
+        q.currentPriceValid = !source.contains("仅诊断") // 此刻有效性由canDisplay/canTrigger按评估now复检，不能用抓取时间裁决
         return q
     }
 

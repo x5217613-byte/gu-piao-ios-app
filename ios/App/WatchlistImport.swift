@@ -342,8 +342,9 @@ private func importSelected() {
 let existing = Set(vm.watchlist.map(\.id))
 let toAdd = candidates.filter { $0.selected && !$0.already && !existing.contains($0.id)}
 guard !toAdd.isEmpty else { return}
-vm.watchlist += toAdd.map { StockRef(code: $0.code, name: $0.name, market: $0.market)}
-vm.save()
+guard vm.commitLedger(change: { state in
+    state.watchlist += toAdd.map { StockRef(code: $0.code, name: $0.name, market: $0.market) }
+}) else { message = vm.ledgerError ?? "未导入"; return }
 let added = Set(toAdd.map(\.id))
 candidates = candidates.map { c in
 var c = c
