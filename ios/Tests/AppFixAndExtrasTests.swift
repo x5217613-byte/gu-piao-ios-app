@@ -262,7 +262,7 @@ final class AppFixAndExtrasTests: XCTestCase {
         // 太短不支持
         XCTAssertTrue(RollingOutOfSample.dualMAWalkForward(
             closes: (0..<50).map { 100 + Double($0) }).windows.isEmpty)
-        let closes = (0..<400).map { 100 + 20 * sin(Double($0) / 25) + Double($0) * 0.05 }
+        let closes: [Double] = (0..<400).map { i in 100.0 + 20.0 * sin(Double(i) / 25.0) + Double(i) * 0.05 }
         let r = RollingOutOfSample.dualMAWalkForward(closes: closes)
         XCTAssertFalse(r.windows.isEmpty)
         XCTAssertTrue(r.note.contains("过拟合"))
