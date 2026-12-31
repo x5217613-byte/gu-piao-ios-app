@@ -135,6 +135,17 @@ enum QuoteValidation {
         if !q.changePct.isFinite { return "涨跌幅异常" }
         let implied = (q.price - prev) / prev * 100
         if abs(q.changePct - implied) > 0.2 { return "涨跌幅与昨收对不上" }
+        // 与空间现有保守异常筛查一致；不是官方交易制度判定。
+        // 港股不使用A股涨跌幅阈值。
+        if q.market == .a {
+            let limit: Double
+            if q.name.uppercased().contains("ST") { limit = 5 }
+            else if q.code.hasPrefix("180") || q.code.hasPrefix("508") { limit = 30 }
+            else if ["688", "689", "300", "301"].contains(where: { q.code.hasPrefix($0) }) { limit = 20 }
+            else if ["4", "8", "920"].contains(where: { q.code.hasPrefix($0) }) { limit = 30 }
+            else { limit = 10 }
+            if abs(implied) > limit + 1 { return "涨跌幅超出现有板块异常筛查阈值，暂停待核对" }
+        }
         guard let volume = q.volume, volume.isFinite else { return "成交量缺失，无法确认未停牌" }
         if volume <= 0 { return "停牌/无成交量" }
         if let qt = q.quoteTime, phase(now: now, market: q.market) == .lunch,
@@ -215,12 +226,12 @@ enum QuoteValidation {
             return q
         }
         func suspended(_ q: Quote?) -> Bool {
-            guard var q, !q.fromCache, q.volume == 0, let prev = q.prevClose,
-                  prev > 0, pricesAgree(q.price, prev) else { return false }
-            q.volume = 1; q.price = prev; q.changePct = 0
-            q.open = prev; q.high = prev; q.low = prev
-            return problem(q, now: now, expectedCode: stock.code, use: .display,
-                           expectedMarket: stock.market) == nil
+            guard let q, !q.fromCache, q.volume == 0, let prev = q.prevClose,
+                  prev.isFinite, prev > 0, pricesAgree(q.price, prev),
+                  q.code == stock.code, q.market == stock.market,
+                  !q.name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+            return timeProblem(quoteTime: q.quoteTime, now: now, use: .display,
+                               market: stock.market) == nil
         }
         if (tOK && suspended(sina)) || (sOK && suspended(tencent)), let raw = tencent ?? sina {
             return referenceOnly(raw, "双源冲突：一源成交另一源停牌/无成交，暂停触发")
