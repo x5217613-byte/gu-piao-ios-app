@@ -110,7 +110,7 @@ struct StockDetailView: View {
             Picker("详情", selection: $detailTab) {
                 Text("概览").tag(0)
                 Text("公告").tag(1)
-                Text("工具").tag(2)
+                Text("研究").tag(2)
             }.pickerStyle(.segmented)
 
             if detailTab == 0 {

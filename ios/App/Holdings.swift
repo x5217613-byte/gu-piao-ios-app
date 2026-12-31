@@ -220,7 +220,7 @@ struct HoldingsView: View {
             holdings: vm.holdings, prices: prices, totalAssets: assets)
         return PageScroll {
             SpaceCard(goldBorder: true) {
-                CardTitle(title: "持仓", sub: "截图导入/手动记账 · 本地保存")
+                CardTitle(title: "我的持仓", sub: "截图导入/手动记账 · 本地保存")
                 Text("不登券商、不连真实账户、不自动下单，只是把你自己的持仓记在这里算市值和浮盈亏。A股人民币与港股港币分开小计，没有汇率不合并。")
                     .font(.subheadline).foregroundStyle(t.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -286,7 +286,7 @@ struct HoldingsView: View {
             }
         }
         .themeBackground()
-        .navigationTitle("持仓")
+        .navigationTitle("我的持仓")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await vm.refresh() }
         .sheet(isPresented: $showImport) {

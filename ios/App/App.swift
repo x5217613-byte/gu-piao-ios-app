@@ -1404,7 +1404,7 @@ struct WatchlistView: View {
                     .foregroundStyle(.primary)
                 }
                 SpaceCard {
-                    CardTitle(title: "自选", sub: "点开看详情 · 长按删除")
+                    CardTitle(title: "我的自选", sub: "点开看详情 · 长按删除")
                     Picker("市场", selection: $marketFilter) {
                         Text("A股").tag(StockMarket.a)
                         Text("港股").tag(StockMarket.hk)
@@ -1425,7 +1425,7 @@ struct WatchlistView: View {
                     if vm.watchlist.filter({ $0.market == marketFilter }).isEmpty { Text("还没有\(marketFilter.displayName)自选（暂无），上面输入代码添加。").foregroundStyle(t.dim) }
                 }
             }
-            .navigationTitle("自选")
+            .navigationTitle("我的自选")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await vm.refresh() }
             .sheet(isPresented: $showImport) {
