@@ -564,12 +564,14 @@ struct PnlBoard: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                     VStack(alignment: .leading, spacing: 0) {
                         Text(a.name).font(.body.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(a.positions.isEmpty ? "空仓" : "持有 " + a.positions.map { "\($0.name) \($0.shares)股" }.joined(separator: "、"))
                             .font(.caption).foregroundStyle(t.dim).lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     Text("\(p >= 0 ? "赚" : "亏") \(moneyText(abs(p)))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
                         .font(.body.bold()).foregroundStyle(p >= 0 ? t.up : t.down)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                 }
                 .padding(12).background(t.surface2)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -770,9 +772,11 @@ struct PaperView: View {
                 ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
                     let v = vm.accountValue(a); let p = v - a.principal
                     SpaceCard {
-                        HStack {
+                        HStack(alignment: .top) {
                             Text("#\(i + 1) \(a.name)").font(.headline)
-                            Spacer()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .layoutPriority(1)
+                            Spacer(minLength: 8)
                             Menu {
                                 Button(role: .destructive) {
                                     vm.accounts.removeAll { $0.id == a.id }; vm.save()
