@@ -4,7 +4,8 @@ import XCTest
 /// v1.4.2 专题解析器用例：国际/成交额/板块改新浪与空间同口径，
 /// 数据中心补 source/client、涨停池北京时间、估值/ROE、备份校验与模拟费用。
 /// 只测纯解析/纯函数，不打真实网络（真机联网仍须覆盖安装后验证）。
-@MainActor final class TopicParserTests: XCTestCase {
+@MainActor
+final class TopicParserTests: XCTestCase {
 
     private func bj(_ text: String) -> Date {
         let f = DateFormatter()
@@ -51,6 +52,71 @@ import XCTest
         XCTAssertEqual(QuoteService.parseSinaTurnoverYi(both) ?? 0, 22222.2221, accuracy: 1e-6)
         let onlySh = #"var hq_str_s_sh000001="上证指数,3400,10,0.3,100000,123456789";"#
         XCTAssertNil(QuoteService.parseSinaTurnoverYi(onlySh), "单市不冒充两市")
+    }
+
+    func testParseTencentTurnoverFallbackRequiresBothMarkets() {
+        // 腾讯指数 v_sh000001 字段37=成交额(万元)；构造 38 字段行
+        func line(_ key: String, _ wan: String) -> String {
+            var f = Array(repeating: "0", count: 38)
+            f[1] = "指数"; f[37] = wan
+            return "v_\(key)=\"" + f.joined(separator: "~") + "\";"
+        }
+        let both = line("sh000001", "60412151") + line("sz399001", "70526046")
+        XCTAssertEqual(QuoteService.parseTencentTurnoverYi(both) ?? 0,
+                       (60412151 + 70526046) / 10000, accuracy: 1e-6)
+        XCTAssertNil(QuoteService.parseTencentTurnoverYi(line("sh000001", "60412151")),
+                     "单市不冒充两市")
+        XCTAssertNil(QuoteService.parseTencentTurnoverYi(line("sh000001", "0")
+                     + line("sz399001", "70526046")), "成交额为0视为取不到")
+    }
+
+    func testBreadthHostsPreferNumberedNodes() {
+        // push2 主节点实测 502，编号节点优先、主节点兜底
+        XCTAssertEqual(QuoteService.breadthHosts.first, "82.push2.eastmoney.com")
+        XCTAssertEqual(QuoteService.breadthHosts.last, "push2.eastmoney.com")
+    }
+
+    func testShortAbnormalOneLineAndDetailFolded() {
+        let long = "贵州茅台双源都不可用（腾讯无数据；新浪无数据），显示价仅供参考，暂停信号和模拟成交；东财第三源仅诊断：1568.00"
+        let short = TodayDigest.shortAbnormal(long)
+        XCTAssertTrue(short.count <= 42)
+        XCTAssertTrue(short.contains("暂停信号和模拟成交"))
+        var input = TodayDigestInput()
+        input.abnormalNotes = [long]
+        let headlines = TodayDigest.headlines(input)
+        XCTAssertEqual(headlines.first?.text, short)
+        XCTAssertEqual(headlines.first?.detail, long)
+        XCTAssertTrue(TodayDigest.sections(input).contains {
+            $0.title == "异常详情" && $0.lines.contains(long)
+        }, "长细节折进查看依据")
+    }
+
+    func testParseBatchQuotesStocksAndETF() {
+        // 真机回归：批量里 ETF 与个股行都要解析出来（前缀 sh600519/sz000001/sh510300）
+        let stocks = [StockRef.infer(code: "510300"), StockRef.infer(code: "600519"),
+                      StockRef.infer(code: "000001")]
+        func tLine(_ key: String, _ code: String, _ price: String) -> String {
+            var f = Array(repeating: "0", count: 40)
+            f[1] = "名称"; f[2] = code; f[3] = price; f[4] = price; f[6] = "1000"
+            f[30] = "20261231161459"; f[32] = "0"
+            return "v_\(key)=\"" + f.joined(separator: "~") + "\";"
+        }
+        let tText = tLine("sh510300", "510300", "4.067")
+            + tLine("sh600519", "600519", "1568.00") + tLine("sz000001", "000001", "12.14")
+        let t = QuoteService.parseTencentQuotes(tText, stocks: stocks, now: bj("2026-12-31 16:38:00"))
+        XCTAssertEqual(t.count, 3)
+        XCTAssertEqual(t["A:600519"]?.price ?? 0, 1568, accuracy: 1e-9)
+        func sLine(_ key: String, _ price: String) -> String {
+            var f = Array(repeating: "0", count: 33)
+            f[0] = "名称"; f[2] = price; f[3] = price; f[8] = "100000"
+            f[30] = "2026-12-31"; f[31] = "15:34:58"
+            return "var hq_str_\(key)=\"" + f.joined(separator: ",") + "\";"
+        }
+        let sText = sLine("sh510300", "4.067") + sLine("sh600519", "1568.000")
+            + sLine("sz000001", "12.140")
+        let sina = QuoteService.parseSinaQuotes(sText, stocks: stocks, now: bj("2026-12-31 16:38:00"))
+        XCTAssertEqual(sina.count, 3)
+        XCTAssertEqual(sina["A:000001"]?.price ?? 0, 12.14, accuracy: 1e-9)
     }
 
     func testParseSinaBoardsSortedAmountNotInflow() {
