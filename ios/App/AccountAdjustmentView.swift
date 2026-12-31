@@ -44,6 +44,12 @@ struct AccountAdjustmentView: View {
                let account = next.accounts.first(where: { $0.id == accountID }) {
                 Section("3 确认写入") {
                     Text("现金：\(vm.accounts.first { $0.id == accountID }?.cash ?? 0) → \(account.cash)")
+                    Text(cashChoice == "keep" ? "已选择：保留现有现金" : "已选择：填写新现金余额（独立现金校准审计）")
+                    ForEach(rows) { row in
+                        let old = vm.accounts.first { $0.id == accountID }?.positions.first { $0.id == row.position.id }
+                        let changed = account.positions.first { $0.id == row.position.id }
+                        Text("\(row.position.code) · \(row.action == "skip" ? "跳过" : row.action == "merge" ? "合并" : "替换")：\(old?.shares ?? 0)股 / 成本\(old?.cost ?? 0) → \(changed?.shares ?? 0)股 / 成本\(changed?.cost ?? 0)")
+                    }
                     Text("本金保持\(account.principal)；持仓\(account.positions.count)只。买入日未知，A股卖出暂停；绩效待建立基线，此前区间不可比。暂停边界保留。")
                     Button("确认持仓校准") {
                         message = vm.confirmRestore(plan) ? "校准已保存，不生成成交" : (vm.ledgerError ?? "未写入")

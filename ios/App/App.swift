@@ -223,7 +223,11 @@ final class AppViewModel: ObservableObject {
             ledger = session
             publishLedger(session.state)
         } catch {
-            accounts = []
+            // A failed migration must still show decodable original records, read-only.
+            // Never use Store.load's fallback here: corrupt data must not create an account.
+            accounts = defaults.data(forKey: "accounts").flatMap {
+                try? JSONDecoder().decode([PaperAccount].self, from: $0)
+            } ?? []
             ledgerError = "账目只读：原数据已保留，迁移/读取失败：\(error.localizedDescription)"
         }
     }
@@ -271,7 +275,6 @@ final class AppViewModel: ObservableObject {
             var safety = state.safety[id] ?? AccountSafetyState()
             safety.market = market; safety.currency = market.currencyCode
             safety.migration = .confirmed
-            if safety.pauseReason == "旧账待核对" { safety.pauseReason = nil }
             safety.baselineAt = safety.baselineAt ?? Date()
             state.safety[id] = safety
             state.audit.append("账户市场币种用户确认：\(id) \(market.currencyCode)")
@@ -650,6 +653,7 @@ final class AppViewModel: ObservableObject {
     /// 这只行情滞后>3分钟/双源冲突/停牌/缓存时不成交（第三源诊断与谁一致都不放行）；每笔留账含来源可追溯。
     func trade(accountId: UUID, stock: StockRef, lots: Int, buy: Bool, now: Date = Date(), requestID: String = UUID().uuidString) -> String {
         guard let ledger else { return "账目只读，暂停模拟成交" }
+        guard lots > 0, !requestID.isEmpty else { return "成交数量或请求无效" }
         if ledger.state.processedRequestIDs.contains(requestID) { return "此请求已处理，不重复成交" }
         guard let safety = accountSafety[accountId], safety.canTrade, safety.market == stock.market else { return "账户市场币种待核对或安全暂停，不可成交" }
         if let after = safety.resumeAfter, now < after { return "尚未到恢复基线，暂停模拟成交" }
@@ -672,9 +676,14 @@ final class AppViewModel: ObservableObject {
         }
         if !buy && stock.market == .a {
             guard !ledger.state.unknownAcquisition.contains("\(accountId)|\(stock.id)") else { return "导入买入日期未知，暂停卖出" }
-            guard accounts.first(where: { $0.id == accountId })?.trades.contains(where: {
-                $0.code == stock.code && $0.side.contains("买") && now.timeIntervalSince($0.createdAt) >= 86400
-            }) == true else { return "买入日期未知或尚不能证明T+1资格，暂停卖出" }
+            let buys = accounts.first(where: { $0.id == accountId })?.trades.filter {
+                $0.code == stock.code && $0.side.contains("买") && ($0.market == nil || $0.market == .a)
+            } ?? []
+            // Without per-acquisition settlement lots, block the entire position until
+            // every recorded buy is old enough; an older buy cannot authorize today's shares.
+            guard !buys.isEmpty, buys.allSatisfy({ now.timeIntervalSince($0.createdAt) >= 86400 }) else {
+                return "买入日期未知或尚不能证明T+1资格，暂停卖出"
+            }
         }
         let price = quote.price
         guard let i = nextAccounts.firstIndex(where: { $0.id == accountId }) else { return "账户不存在" }
@@ -683,14 +692,18 @@ final class AppViewModel: ObservableObject {
         if let at = ledger.state.recentTradeAt[key], now.timeIntervalSince(at) < 3 {
             return "刚成交过同一笔，避免重复扣费，已拦下"
         }
-        let shares = lots * (confirmedLotSize(for: stock) ?? MarketRules.lotSize(market: stock.market))
+        let unit = confirmedLotSize(for: stock) ?? MarketRules.lotSize(market: stock.market)
+        let (shares, overflow) = lots.multipliedReportingOverflow(by: unit)
+        guard !overflow, shares > 0 else { return "成交数量超出范围" }
         let amount = Double(shares) * price
         let fee = Self.tradeFee(amount: amount, buy: buy, stock: stock)
+        guard amount.isFinite, fee.isFinite, amount > 0, fee >= 0 else { return "成交金额无效" }
         if buy {
             guard nextAccounts[i].cash >= amount + fee else { return "现金不够" }
             nextAccounts[i].cash -= amount + fee
             if let j = nextAccounts[i].positions.firstIndex(where: { $0.id == stock.id }) {
                 let p = nextAccounts[i].positions[j]
+                guard p.shares <= Int.max - shares else { return "持仓数量超出范围" }
                 let total = p.shares + shares
                 nextAccounts[i].positions[j].cost = (p.cost * Double(p.shares) + amount) / Double(total)
                 nextAccounts[i].positions[j].shares = total
@@ -716,7 +729,6 @@ final class AppViewModel: ObservableObject {
             signalAction: signals.first { $0.stock.id == stock.id }?.action,
             trendBias: trendByStock[stock.id]?.bias,
             trendText: trendByStock[stock.id]?.summaryText), at: 0)
-        nextAccounts[i].trades = Array(nextAccounts[i].trades.prefix(200))
         guard commitLedger(requestID: requestID, change: { state in
             state.accounts = nextAccounts; state.recentTradeAt[key] = now
         }) else { return ledgerError ?? "未成交" }
@@ -1179,7 +1191,7 @@ struct HomeView: View {
                             Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                             Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
                                 .font(UIStyle.keyNumberFont)
-                            Text("参考账面差额（非策略收益） \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
+                            Text("绩效待建立基线；校准前区间不可比")
                                 .font(UIStyle.bodySemibold).foregroundStyle(t.changeColor(pnl))
                         }
                         Divider().overlay(t.border)
@@ -1203,7 +1215,7 @@ struct HomeView: View {
                                         Spacer(minLength: 8)
                                         VStack(alignment: .trailing, spacing: 2) {
                                             Text(moneyText(v)).font(.system(size: 17, weight: .semibold).monospacedDigit())
-                                            Text("\(p >= 0 ? "赚" : "亏") \(moneyText(abs(p)))")
+                                            Text("绩效待建立基线；校准前区间不可比")
                                                 .font(UIStyle.secondaryFont).foregroundStyle(t.changeColor(p))
                                         }
                                         Image(systemName: "chevron.right")
@@ -1286,12 +1298,12 @@ struct HomeView: View {
             let v = vm.accountValue(a); let p = Double.nan
             return DigestAccountLine(
                 name: a.name, valueText: moneyText(v),
-                pnlText: "\(p >= 0 ? "赚" : "亏") \(moneyText(abs(p)))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）",
+                pnlText: "绩效待建立基线；校准前区间不可比",
                 positionsText: a.positions.isEmpty ? "空仓"
                     : "持有 " + a.positions.map { "\($0.name)（\($0.market.badge)）\($0.shares)股" }.joined(separator: "、"))
         }
         input.totalPnlText = vm.accounts.isEmpty ? ""
-            : "总值 \(moneyText(total))，\(pnl >= 0 ? "赚" : "亏") \(moneyText(abs(pnl)))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）"
+            : "参考总值 \(moneyText(total))；绩效待建立基线，校准前区间不可比"
         input.unreadReminders = vm.reminders.filter { !$0.read }.map(\.text)
         let today = QuoteService.beijingDayString(format: "yyyy-MM-dd")
         input.nextEvents = vm.calendar.filter { $0.date >= today }
@@ -1371,7 +1383,7 @@ struct PnlBoard: View {
                     Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                     Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
                         .font(UIStyle.keyNumberFont)
-                    Text("参考账面差额（非策略收益） \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
+                    Text("绩效待建立基线；校准前区间不可比")
                         .font(UIStyle.bodySemibold).foregroundStyle(t.changeColor(pnl))
                 }
                 .padding(.bottom, 8)
@@ -1394,7 +1406,7 @@ struct PnlBoard: View {
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(moneyText(v)).font(.system(size: 17, weight: .semibold).monospacedDigit())
-                        Text("\(p >= 0 ? "赚" : "亏") \(moneyText(abs(p)))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
+                        Text("绩效待建立基线；校准前区间不可比")
                             .font(UIStyle.secondaryFont).foregroundStyle(t.changeColor(p))
                     }
                 }
@@ -1735,8 +1747,8 @@ struct PaperView: View {
                     }
                     Divider().overlay(t.border)
                     HStack(spacing: 12) {
-                        Text("参考账面差额（非策略收益）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                        Text("\(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
+                        Text("绩效").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                        Text("绩效待建立基线；校准前区间不可比")
                             .font(.system(size: 17, weight: .semibold).monospacedDigit())
                             .foregroundStyle(t.changeColor(pnl))
                         Spacer()
@@ -1801,8 +1813,8 @@ struct PaperView: View {
                             Spacer()
                         }
                         HStack(spacing: 12) {
-                            Text("参考账面差额（非策略收益）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                            Text("\(p >= 0 ? "+" : "−")\(vm.accountMoney(abs(p), account: a).replacingOccurrences(of: "元", with: ""))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
+                            Text("绩效").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                            Text("绩效待建立基线；校准前区间不可比")
                                 .font(.system(size: 17, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(t.changeColor(p))
                             Spacer()
@@ -1846,7 +1858,7 @@ struct PaperView: View {
                         }
                         DisclosureGroup {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("对账：现金 \(vm.accountMoney(a.cash, account: a)) + 持仓市值 \(vm.accountMoney(v - a.cash, account: a)) = 总资产 \(vm.accountMoney(v, account: a))；本金 \(vm.accountMoney(a.principal, account: a)) \(p >= 0 ? "+" : "−") 盈亏 \(vm.accountMoney(abs(p), account: a))。")
+                                Text("对账：现金 \(vm.accountMoney(a.cash, account: a)) + 持仓市值 \(vm.accountMoney(v - a.cash, account: a)) = 总资产 \(vm.accountMoney(v, account: a))。本金保持原值；绩效待建立基线。")
                                     .font(UIStyle.metaFont).foregroundStyle(t.dim)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if a.trades.isEmpty {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Not connected to production Store or AppViewModel yet. Callers must supply an isolated URL.
+/// Safety metadata committed with the application's private atomic state package.
 struct AccountSafetyState: Codable {
     enum Migration: String, Codable { case pendingReview, confirmed, quarantined }
     var market: StockMarket? = nil
@@ -67,14 +67,22 @@ struct AccountStatePackage: Codable {
                   $0.cash >= 0 && $0.principal > 0 && $0.positions.allSatisfy {
                       $0.shares > 0 && $0.cost.isFinite && $0.cost > 0
                   } }),
-              lots.values.allSatisfy({ $0.shares > 0 }) else { throw StateError.invalid }
+              lots.values.allSatisfy({ $0.shares > 0 && $0.shares <= 1_000_000 }),
+              Set(priceAlerts.map(\.id)).count == priceAlerts.count,
+              Set(holdings.map(\.id)).count == holdings.count,
+              Set(watchlist.map(\.id)).count == watchlist.count,
+              watchlist.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) }) else { throw StateError.invalid }
         for value in safety.values where value.migration == .confirmed {
             guard let market = value.market, value.currency == market.currencyCode,
                   value.baselineAt != nil else { throw StateError.invalid }
         }
         for account in accounts {
+            guard Set(account.positions.map(\.id)).count == account.positions.count,
+                  Set(account.trades.map(\.id)).count == account.trades.count else { throw StateError.invalid }
             guard account.positions.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) }) else { throw StateError.invalid }
-            guard account.trades.allSatisfy({ $0.price.isFinite && $0.amount.isFinite && $0.fee.isFinite && $0.cashAfter.isFinite }) else { throw StateError.invalid }
+            guard account.trades.allSatisfy({ $0.accountId == account.id && $0.shares > 0 &&
+                $0.price.isFinite && $0.price > 0 && $0.amount.isFinite && $0.amount > 0 &&
+                $0.fee.isFinite && $0.fee >= 0 && $0.cashAfter.isFinite && $0.cashAfter >= 0 }) else { throw StateError.invalid }
             if let value = safety[account.id], value.migration == .confirmed, let market = value.market {
                 guard account.positions.allSatisfy({ $0.market == market }),
                       account.trades.allSatisfy({ ($0.market == nil || $0.market == market) && StockCodeParser.isValid(code: $0.code, market: market) }) else { throw StateError.invalid }

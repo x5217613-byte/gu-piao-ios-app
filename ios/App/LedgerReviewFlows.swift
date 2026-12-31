@@ -41,6 +41,7 @@ extension AppViewModel {
         if cashChoice == "set" {
             guard let newCash, newCash.isFinite, newCash >= 0 else { throw StateError.invalid }
             next.accounts[index].cash = newCash
+            next.audit.append("cashAdjustment \(accountID) \(ledger.state.accounts[index].cash) -> \(newCash); user-selected balance; not a trade or inferred inflow")
         }
         guard Set(rows.map { $0.position.id }).count == rows.count else { throw StateError.invalid }
         for row in rows {
@@ -90,6 +91,8 @@ extension AppViewModel {
         incoming.archivedSafety.merge(current.archivedSafety) { _, old in old }
         incoming.archivedSafety.merge(current.safety) { _, old in old }
         incoming.recentTradeAt.merge(current.recentTradeAt) { a, b in max(a, b) }
+        incoming.performanceBaselineAt.merge(current.performanceBaselineAt) { a, b in max(a, b) }
+        incoming.priceAlertLastCheckedAt = [incoming.priceAlertLastCheckedAt, current.priceAlertLastCheckedAt].compactMap { $0 }.max()
         incoming.unknownAcquisition.formUnion(current.unknownAcquisition)
         if mode == "merge" {
             // Existing same-ID account conflicts must be resolved explicitly, never silently overwritten.
@@ -104,6 +107,7 @@ extension AppViewModel {
             incoming.reminders += current.reminders.filter { old in !incoming.reminders.contains { $0.id == old.id } }
         }
         for account in incoming.accounts {
+            incoming.performanceBaselineAt[account.id] = Date()
             var safety = incoming.safety[account.id] ?? AccountSafetyState(baselineAt: Date())
             if let old = current.safety[account.id] ?? current.archivedSafety[account.id] {
                 safety.pausedAt = [old.pausedAt, safety.pausedAt].compactMap { $0 }.min()

@@ -3,6 +3,64 @@ import XCTest
 
 @MainActor
 final class LedgerWiringTests: XCTestCase {
+    func testFailedMigrationShowsOriginalAccountsReadOnly() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "test.readonly.\(UUID().uuidString)"))
+        let account = PaperAccount(name: "original", cash: 12345, principal: 50000)
+        defaults.set(try JSONEncoder().encode([account]), forKey: "accounts")
+        defaults.set(Data("invalid".utf8), forKey: "holdings")
+        let vm = AppViewModel(stateURL: directory.appendingPathComponent("state.json"), defaults: defaults)
+        XCTAssertEqual(vm.accounts.first?.id, account.id)
+        XCTAssertEqual(vm.accounts.first?.cash, 12345)
+        XCTAssertNil(vm.ledger)
+        XCTAssertNotNil(vm.ledgerError)
+        XCTAssertFalse(vm.commitLedger { $0.accounts = [] })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("legacy-original.json").path))
+    }
+
+    func testInvalidTradeQuantityAndRecentBuyCannotAuthorizeSell() throws {
+        let (vm, directory, _) = try model()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let id = try XCTUnwrap(vm.accounts.first?.id)
+        XCTAssertTrue(vm.confirmAccount(id, market: .a))
+        let stock = StockRef.infer(code: "510300")
+        let now = Date()
+        var quote = Quote(code: stock.code, name: "fixture", price: 10, changePct: 0,
+                          prevClose: 10, volume: 100000, quoteTime: now, fetchedAt: now, source: "fixture")
+        quote.open = 10; quote.high = 10; quote.low = 10
+        vm.quotes[stock.id] = quote
+        XCTAssertTrue(vm.trade(accountId: id, stock: stock, lots: 0, buy: true).contains("无效"))
+        XCTAssertTrue(vm.trade(accountId: id, stock: stock, lots: Int.max, buy: true).contains("超出范围"))
+        func buy(_ date: Date) -> TradeRecord {
+            var trade = TradeRecord(accountId: id, code: stock.code, name: "fixture", side: "买入（模拟）", shares: 100,
+                price: 10, amount: 1000, fee: 5, cashAfter: 98000, reason: "fixture", quoteTimeText: "fixture")
+            trade.createdAt = date
+            return trade
+        }
+        XCTAssertTrue(vm.commitLedger { state in
+            state.accounts[0].positions = [Position(code: stock.code, name: "fixture", shares: 200, cost: 10)]
+            state.accounts[0].trades = [buy(now.addingTimeInterval(-172800)), buy(now)]
+        })
+        let before = vm.accounts[0].cash
+        XCTAssertTrue(vm.trade(accountId: id, stock: stock, lots: 1, buy: false, now: now).contains("T+1"))
+        XCTAssertEqual(vm.accounts[0].cash, before)
+        XCTAssertEqual(vm.accounts[0].positions[0].shares, 200)
+    }
+
+    func testConfirmationNeverClearsPauseAndDuplicatePositionsRejected() throws {
+        let (vm, directory, _) = try model()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let id = try XCTUnwrap(vm.accounts.first?.id)
+        XCTAssertTrue(vm.commitLedger { $0.safety[id]?.pauseReason = "旧账待核对" })
+        XCTAssertTrue(vm.confirmAccount(id, market: .a))
+        XCTAssertEqual(vm.accountSafety[id]?.pauseReason, "旧账待核对")
+        XCTAssertFalse(try XCTUnwrap(vm.accountSafety[id]).canTrade)
+        let position = Position(code: "510300", name: "fixture", shares: 100, cost: 10)
+        XCTAssertFalse(vm.commitLedger { $0.accounts[0].positions = [position, position] })
+        XCTAssertTrue(vm.accounts[0].positions.isEmpty)
+    }
+
     func testRestoreCannotRearmOldAlertOrEraseDedup() throws {
         let (vm, directory, _) = try model()
         defer { try? FileManager.default.removeItem(at: directory) }
