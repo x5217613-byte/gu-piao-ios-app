@@ -3,9 +3,23 @@ import Charts
 
 @main
 struct GuPiaoApp: App {
-    @StateObject private var vm = AppViewModel()
+    @StateObject private var vm: AppViewModel
+    private let isolatedTestHost: Bool
+    init() {
+        let env = ProcessInfo.processInfo.environment
+        let testing = env["GUPIAO_ISOLATED_TEST_HOST"] == "1" || env["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
+        isolatedTestHost = testing
+        if testing {
+            let suite = UserDefaults(suiteName: "test.host.\(UUID().uuidString)")!
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-host-\(UUID().uuidString)/state.json")
+            _vm = StateObject(wrappedValue: AppViewModel(stateURL: url, defaults: suite, allowsNetwork: false))
+        } else { _vm = StateObject(wrappedValue: AppViewModel()) }
+    }
     var body: some Scene {
-        WindowGroup { ContentView().environmentObject(vm) }
+        WindowGroup {
+            if isolatedTestHost { Color.clear.accessibilityIdentifier("isolated-test-host") }
+            else { ContentView().environmentObject(vm) }
+        }
     }
 }
 
@@ -212,10 +226,12 @@ final class AppViewModel: ObservableObject {
     @Published var moreRoute: String? = nil   // 首页提醒直达更多子页
 
     var ledger: LedgerSession?
+    let allowsNetwork: Bool
     @Published var accountSafety: [UUID: AccountSafetyState] = [:]
     @Published var ledgerError: String? = nil
 
-    init(stateURL: URL? = nil, defaults: UserDefaults = .standard) {
+    init(stateURL: URL? = nil, defaults: UserDefaults = .standard, allowsNetwork: Bool = true) {
+        self.allowsNetwork = allowsNetwork
         let url = stateURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("GuPiao/private-ledger-v2.json")
         do {
@@ -394,6 +410,7 @@ final class AppViewModel: ObservableObject {
     /// 全量刷新：报价 + 信号 + 全部专题。盘中每分钟自动刷新只走 quotesOnly，
     /// 不反复打专题/K线接口（限频、省电，也避免把公开接口打到限流）。
     func refresh(quotesOnly: Bool = false) async {
+        guard allowsNetwork else { return }
         // 报价范围：自选 + 持仓 + 价格提醒的股票（后两者不在自选也要有现价/能触发）
         var universe = watchlist
         for h in holdings where !universe.contains(where: { $0.id == h.id }) {
@@ -479,6 +496,7 @@ final class AppViewModel: ObservableObject {
 
     /// 只刷新板块（进板块页/下拉时用）；失败保留旧值并标上次成功日期
     func refreshBoards() async {
+        guard allowsNetwork else { return }
         if let b = await QuoteService.boards() {
             boardsTop = b.top; boardsBottom = b.bottom; boardsNote = nil
             boardsUpdatedAt = Date(); Store.save("boardsUpdatedAt", boardsUpdatedAt)
@@ -491,6 +509,7 @@ final class AppViewModel: ObservableObject {
 
     /// 只刷新龙虎榜（进龙虎榜页/下拉时用）；失败保留旧值并标上次成功日期
     func refreshBillboard() async {
+        guard allowsNetwork else { return }
         if let bb = await QuoteService.billboard() {
             billboard = bb; billboardNote = nil
             billboardUpdatedAt = Date(); Store.save("billboardUpdatedAt", billboardUpdatedAt)
@@ -504,6 +523,7 @@ final class AppViewModel: ObservableObject {
     /// 只刷新重要日历（进日历页/下拉时用）；解禁失败保留上次解禁条目并标日期，
     /// 不把旧解禁冒充新数据，也不整页只剩惯例预计
     func refreshCalendar() async {
+        guard allowsNetwork else { return }
         let macro = QuoteService.macroCalendar()
         if let lift = await QuoteService.liftCalendar() {
             calendar = (macro + lift).sorted { $0.date < $1.date }
@@ -520,6 +540,7 @@ final class AppViewModel: ObservableObject {
 
     /// 只刷新资金面（进资金面页/下拉时用，不必等全量专题）；失败项保留旧值并标注，不整页清空
     func refreshMood() async {
+        guard allowsNetwork else { return }
         let fresh = await QuoteService.mood()
         var merged = fresh
         if merged.turnoverYi == nil { merged.turnoverYi = mood.turnoverYi }
@@ -884,14 +905,14 @@ enum UIStyle {
     static let buttonHeight: CGFloat = 48
     static let rowMinHeight: CGFloat = 64
     static let quoteRowMinHeight: CGFloat = 72
-    static let bodyFont = Font.system(size: 16)
-    static let bodySemibold = Font.system(size: 16, weight: .semibold)
-    static let sectionFont = Font.system(size: 20, weight: .semibold)
-    static let titleFont = Font.system(size: 24, weight: .semibold)
-    static let keyNumberFont = Font.system(size: 32, weight: .semibold).monospacedDigit()
-    static let priceFont = Font.system(size: 24, weight: .semibold).monospacedDigit()
-    static let secondaryFont = Font.system(size: 14)
-    static let metaFont = Font.system(size: 13)
+    static let bodyFont = Font.body
+    static let bodySemibold = Font.body.weight(.semibold)
+    static let sectionFont = Font.title3.weight(.semibold)
+    static let titleFont = Font.title2.weight(.semibold)
+    static let keyNumberFont = Font.largeTitle.weight(.semibold).monospacedDigit()
+    static let priceFont = Font.title2.weight(.semibold).monospacedDigit()
+    static let secondaryFont = Font.subheadline
+    static let metaFont = Font.caption
 }
 extension Color {
     /// 警告色随当前主题（默认GPT浅色 #8A5100）
@@ -1050,7 +1071,7 @@ struct ContentView: View {
             HomeView(tab: $tab).tabItem { Label("首页", systemImage: "house") }.tag(0)
             WatchlistView().tabItem { Label("自选", systemImage: "star") }.tag(1)
             BacktestView().tabItem { Label("回测", systemImage: "chart.line.uptrend.xyaxis") }.tag(2)
-            PaperView().tabItem { Label("模拟", systemImage: "wallet.pass") }.tag(3)
+            AccountListPage().tabItem { Label("模拟", systemImage: "wallet.pass") }.tag(3)
             MoreView().tabItem { Label("更多", systemImage: "person.crop.circle") }.tag(4)
                 .badge(vm.reminders.filter { !$0.read }.count)
         }
@@ -2105,39 +2126,7 @@ struct MoreView: View {
 /// 消息面入口页：只放直达入口，不再把国际/快讯等内容堆在一页往下翻。
 /// 公告/资金面/板块/龙虎榜/重要日历/国际/快讯各自一页，点哪个看哪个。
 struct NewsView: View {
-    @EnvironmentObject var vm: AppViewModel
-    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
-    var body: some View {
-        let t = AppTheme.current(raw)
-        PageScroll {
-            SpaceCard {
-                CardTitle(title: "消息面", sub: "只翻译，不预测 · 点一项看一项")
-                VStack(spacing: 0) {
-                    entry(icon: "doc.text", title: "自选公告", sub: "大白话解读 · 原文链接") { AnnouncementsView() }
-                    Divider().overlay(t.border)
-                    entry(icon: "banknote", title: "资金面与情绪", sub: "成交额 · 涨跌家数 · 融资") { MoodView() }
-                    Divider().overlay(t.border)
-                    entry(icon: "square.grid.2x2", title: "板块轮动", sub: "涨幅靠前与跌幅靠前") { BoardsView() }
-                    Divider().overlay(t.border)
-                    entry(icon: "list.number", title: "龙虎榜", sub: "净买入靠前") { BillboardView() }
-                    Divider().overlay(t.border)
-                    entry(icon: "calendar", title: "重要日历", sub: "数据 · 议息 · 解禁") { CalendarView() }
-                    Divider().overlay(t.border)
-                    entry(icon: "globe", title: "国际市场", sub: "美股 · 恒生 · 汇率商品") { IntlView() }
-                    Divider().overlay(t.border)
-                    entry(icon: "bolt", title: "财经快讯", sub: "东财专题（延迟）") { FlashNewsView() }
-                }
-            }
-        }
-        .navigationTitle("消息面")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-    private func entry<Dest: View>(icon: String, title: String, sub: String,
-                                   @ViewBuilder dest: @escaping () -> Dest) -> some View {
-        NavigationLink { dest() } label: {
-            IconRow(icon: icon, title: title, sub: sub)
-        }.buttonStyle(.plain)
-    }
+    var body: some View { NewsHubPage() }
 }
 
 /// 国际市场单独一页（原堆在消息面入口页下方）
@@ -2245,6 +2234,7 @@ struct AnnouncementsView: View {
         .task { if items.isEmpty { await load() } }
     }
     private func load() async {
+        guard vm.allowsNetwork else { note = "隔离夹具未接公告网络"; return }
         loading = true
         defer { loading = false }
         var collected: [(stock: StockRef, item: NewsItem)] = []
