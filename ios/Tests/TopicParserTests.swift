@@ -4,7 +4,7 @@ import XCTest
 /// v1.4.2 专题解析器用例：国际/成交额/板块改新浪与空间同口径，
 /// 数据中心补 source/client、涨停池北京时间、估值/ROE、备份校验与模拟费用。
 /// 只测纯解析/纯函数，不打真实网络（真机联网仍须覆盖安装后验证）。
-final class TopicParserTests: XCTestCase {
+@MainActor final class TopicParserTests: XCTestCase {
 
     private func bj(_ text: String) -> Date {
         let f = DateFormatter()
