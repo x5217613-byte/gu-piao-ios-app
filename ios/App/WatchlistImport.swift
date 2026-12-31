@@ -135,7 +135,7 @@ selected:!already, already: already))
 // 没有代码、只有名称的行（同花顺等自选截图常这样）
 var nameOnly: [String] = []
 let pairedNames = Set(found.map(\.name))
-for (i, line) in norm.enumerated() where!usedNameLines.contains(i) {
+for (i, line) in norm.enumerated() where !usedNameLines.contains(i) {
 guard !line.contains("%") else { continue}
 // 整行基本就是一个名称（可带少量数字后缀如 ETF 代码位已处理）
 let trimmed = line.trimmingCharacters(in:.whitespaces)
@@ -172,7 +172,7 @@ CardTitle(title: "截图导入自选", sub: "选自选/持仓截图，自动识�
 PhotosPicker(selection: $pickerItems, maxSelectionCount: 5, matching:.images) {
 HStack(spacing: 8) {
 Image(systemName: "photo.on.rectangle")
-Text(images.isEmpty? "选截图（最多5张）": "重新选截图").font(.body.bold())
+Text(images.isEmpty ? "选截图（最多5张）" : "重新选截图").font(.body.bold())
 Spacer()
 Image(systemName: "chevron.right").foregroundStyle(t.dim)
 }
