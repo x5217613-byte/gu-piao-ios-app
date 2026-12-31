@@ -28,7 +28,7 @@ struct AccountAdjustmentView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $csv).frame(minHeight: 130).accessibilityLabel("持仓CSV文本")
                 Button("下一步：逐只核对") { parse(); if !rows.isEmpty { path.append(.review) } }
-                    .buttonStyle(.borderedProminent).frame(minHeight: 44)
+                    .buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 44)
                     .disabled(csv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if !message.isEmpty { Text(message).accessibilityIdentifier("adjustment-message") }
             }
@@ -108,7 +108,7 @@ struct AccountAdjustmentReviewPage: View {
                 Text("本金保持不变。买入日未知，不自动赋予T+1卖出资格；暂停边界保留。")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("已确认 \(rows.filter(\.reviewed).count)/\(rows.count) 项").font(.subheadline)
-                Button("下一步：确认预览", action: preview).buttonStyle(.borderedProminent)
+                Button("下一步：确认预览", action: preview).buttonStyle(PrimaryPageButtonStyle())
                     .frame(minHeight: 44)
                     .disabled(!HoldingImportParser.canPreview(rows, market: vm.accountSafety[accountID]?.market, cashChoice: cashChoice, cash: cash))
                 if !message().isEmpty { Text(message()) }
@@ -133,19 +133,22 @@ struct AccountAdjustmentConfirmPage: View {
                 SpaceCard {
                     CardTitle(title: "确认变更", sub: account.name)
                     Text("币种 \(next.safety[accountID]?.currency ?? "待核对") · 持仓 \(account.positions.count) 只")
-                    Text("现金：\(vm.accounts.first { $0.id == accountID }?.cash ?? 0) → \(account.cash)")
+                    Text("现金：\(vm.accountMoney(vm.accounts.first { $0.id == accountID }?.cash ?? 0, account: account)) → \(vm.accountMoney(account.cash, account: account))")
                     Text(cashChoice == "keep" ? "已选择：保留现有现金" : "已选择：填写新现金余额（独立现金校准审计）")
                     ForEach(rows) { row in
                         let old = vm.accounts.first { $0.id == accountID }?.positions.first { $0.id == row.position.id }
                         let changed = account.positions.first { $0.id == row.position.id }
-                        Text("\(row.position.code) · \(row.action == "skip" ? "跳过" : row.action == "merge" ? "合并" : "替换")：\(old?.shares ?? 0)股 / 成本\(old?.cost ?? 0) → \(changed?.shares ?? 0)股 / 成本\(changed?.cost ?? 0)")
+                        Text("\(row.position.code) · \(row.action == "skip" ? "跳过" : row.action == "merge" ? "合并" : "替换")")
+                            .font(.headline)
+                        Text("\(old?.shares ?? 0)股 / 每股成本\(String(format: "%.3f", old?.cost ?? 0)) → \(changed?.shares ?? 0)股 / 每股成本\(String(format: "%.3f", changed?.cost ?? 0))")
+                            .font(.subheadline)
                     }
-                    Text("本金保持\(account.principal)；持仓\(account.positions.count)只。买入日未知，A股卖出暂停；绩效待建立基线，此前区间不可比。暂停边界保留。")
+                    Text("本金保持\(vm.accountMoney(account.principal, account: account))；持仓\(account.positions.count)只。买入日未知，A股卖出暂停；绩效待建立基线，此前区间不可比。暂停边界保留。")
                         .font(.caption).foregroundStyle(.secondary)
                     if vm.ledger?.state.revision != plan.baseRevision {
                         Text("原账已有变化，预览失效。请返回重新核对。").foregroundStyle(Color.warningGPT)
                     }
-                    Button("确认导入到模拟账户", action: confirm).buttonStyle(.borderedProminent)
+                    Button("确认导入到模拟账户", action: confirm).buttonStyle(PrimaryPageButtonStyle())
                         .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision)
                     Button("返回修改/取消", action: cancel).frame(minHeight: 44)
                 }
@@ -180,7 +183,7 @@ private struct HoldingAdjustmentRowEditor: View {
             }.pickerStyle(.segmented)
             Toggle("已核对市场、代码、股数、成本和处理方式", isOn: $row.reviewed)
         }.textFieldStyle(.roundedBorder).padding(.vertical, 8)
-        .onChange(of: row.position.code) { _ in row.reviewed = false }
+        .onChange(of: row.position.code) { _ in row.reviewed = false; row.position.name = row.position.code }
         .onChange(of: row.position.shares) { _ in row.reviewed = false }
         .onChange(of: row.position.cost) { _ in row.reviewed = false }
         .onChange(of: row.action) { _ in row.reviewed = false }

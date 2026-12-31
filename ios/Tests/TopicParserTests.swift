@@ -36,6 +36,8 @@ final class TopicParserTests: XCTestCase {
         XCTAssertEqual(byCode["int_sp500"]?.changePct ?? 0, 0.18, accuracy: 1e-9)
         XCTAssertEqual(byCode["DINIW"]?.price ?? 0, 106.25, accuracy: 1e-9)
         XCTAssertTrue(byCode["DINIW"]?.crossNote.contains("涨跌幅暂无") ?? false)
+        XCTAssertFalse(byCode["DINIW"]?.changeKnown ?? true)
+        XCTAssertTrue(byCode["int_sp500"]?.changeKnown ?? false)
         XCTAssertEqual(byCode["fx_susdcnh"]?.changePct ?? 0, 0.14, accuracy: 1e-9)
         XCTAssertEqual(byCode["hf_GC"]?.changePct ?? 0, (2650.5 - 2600) / 2600 * 100,
                        accuracy: 1e-9)

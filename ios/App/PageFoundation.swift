@@ -4,7 +4,7 @@ enum PrimaryTab: Int, CaseIterable, Identifiable {
     case home, watch, backtest, paper, more
     var id: Int { rawValue }
     var title: String { ["首页", "自选", "回测", "模拟", "更多"][rawValue] }
-    var icon: String { ["house", "star", "chart.line.uptrend.xyaxis", "wallet.pass", "person.crop.circle"][rawValue] }
+    var icon: String { ["house", "star", "chart.line.uptrend.xyaxis", "wallet.pass", "ellipsis.circle"][rawValue] }
 }
 
 struct AccountPageContext: Hashable { let accountID: UUID }

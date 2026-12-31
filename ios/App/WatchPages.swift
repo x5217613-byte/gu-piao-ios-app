@@ -26,7 +26,7 @@ struct WatchlistLandingPage: View {
                     SpaceCard { IconRow(icon: "magnifyingglass", title: "搜索名称或代码", sub: "核对市场后手动加入") }
                 }.buttonStyle(.plain)
                 HStack {
-                    NavigationLink("添加自选") { SearchWatchPage(initialMarket: market) }.buttonStyle(.borderedProminent)
+                    NavigationLink("添加自选") { SearchWatchPage(initialMarket: market) }.buttonStyle(PrimaryPageButtonStyle())
                     Button("截图导入") { showImport = true }.buttonStyle(.bordered)
                 }.frame(minHeight: 48)
                 Toggle("按名称排序", isOn: $sortByName).frame(minHeight: 44)
@@ -37,7 +37,7 @@ struct WatchlistLandingPage: View {
                         NavigationLink { PriceAlertCreationPage(stock: stock) } label: { Label("价格提醒", systemImage: "bell") }.frame(minHeight: 44)
                     }
                 }
-                Button("刷新行情") { Task { await vm.refresh() } }.buttonStyle(.borderedProminent).frame(minHeight: 48)
+                Button("刷新行情") { Task { await vm.refresh() } }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
                 if let error = vm.errorText { DataStateView(state: .failed, title: "本次刷新失败", detail: error) }
             }.sheet(isPresented: $showImport) { WatchlistImportView().environmentObject(vm) }
         }
@@ -58,7 +58,7 @@ struct SearchWatchPage: View {
         AppPage(title: "搜索加自选") {
             TextField("名称或代码", text: $query).textFieldStyle(.roundedBorder).autocorrectionDisabled().onSubmit { Task { await search() } }
             Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
-            Button(busy ? "搜索中…" : "搜索") { Task { await search() } }.buttonStyle(.borderedProminent).disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty).frame(minHeight: 48)
+            Button(busy ? "搜索中…" : "搜索") { Task { await search() } }.buttonStyle(PrimaryPageButtonStyle()).disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty).frame(minHeight: 48)
             Label("先核对市场和代码", systemImage: "exclamationmark.circle")
             ForEach(results.filter { $0.market == market }) { stock in
                 SpaceCard {
@@ -71,7 +71,7 @@ struct SearchWatchPage: View {
                             guard !state.watchlist.contains(where: { $0.id == stock.id }) else { return }
                             state.watchlist.append(stock)
                         }) { note = "已加入自选" } else { note = vm.ledgerError ?? "未添加" }
-                    }.disabled(already || vm.ledger == nil).buttonStyle(.borderedProminent).frame(minHeight: 48)
+                    }.disabled(already || vm.ledger == nil).buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
                 }
             }
             if !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(.secondary) }

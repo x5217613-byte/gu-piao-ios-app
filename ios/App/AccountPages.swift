@@ -21,7 +21,7 @@ struct AccountListPage: View {
                 }
                 if vm.accounts.isEmpty { DataStateView(state: .empty, title: "暂无可读账户", detail: "若原数据异常请先处理错误，不创建空账覆盖原文。") }
                 Button { showCreate.toggle() } label: { Label("新建模拟账户", systemImage: "plus") }
-                    .buttonStyle(.borderedProminent).frame(minHeight: 48)
+                    .buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
                 if showCreate {
                     SpaceCard {
                         TextField("账户名称", text: $name)
@@ -64,7 +64,7 @@ struct AccountDetailPage: View {
                     NavigationLink { AccountRiskReportView(accountID: account.id) } label: { IconRow(icon: "shield", title: "查看报告", sub: "含现金分母的账户风险") }
                     NavigationLink { AccountSafetyReviewView(accountID: account.id) } label: { IconRow(icon: "checkmark.shield", title: "市场币种与安全核对") }
                 }.buttonStyle(.plain)
-                NavigationLink("手动模拟买卖") { ManualTradingPage(context: context) }.buttonStyle(.borderedProminent).frame(minHeight: 48)
+                NavigationLink("手动模拟买卖") { ManualTradingPage(context: context) }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表，不创建替代账户。") }
         }
     }

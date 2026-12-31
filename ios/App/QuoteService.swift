@@ -327,11 +327,12 @@ enum QuoteService {
             case "fx": value = num(1); pct = num(10)
             default: value = num(1)
             }
-            guard let price = value, price > 0 else { return nil }
+            guard let price = value, price.isFinite, price > 0 else { return nil }
             var q = Quote(code: def.key, name: def.name, price: price,
                           changePct: pct ?? 0, quoteTime: nil, fetchedAt: fetchedAt,
                           source: "新浪专题")
             q.crossNote = pct == nil ? "延迟数据，涨跌幅暂无" : "延迟数据"
+            q.changeKnown = pct?.isFinite == true
             q.trusted = false   // 专题展示，不参与信号/模拟触发
             return q
         }

@@ -47,7 +47,7 @@ struct BacktestResultPage: View {
                     .font(.caption).foregroundStyle(.secondary)
                 NavigationLink("查看报告") {
                     BacktestReportView(result: r, stock: snapshot.stock, strategy: snapshot.strategy)
-                }.buttonStyle(.borderedProminent).frame(minHeight: 48)
+                }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
             }
             SpaceCard {
                 NavigationLink { BacktestRollingResultPage(snapshot: snapshot) } label: {

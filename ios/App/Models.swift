@@ -209,6 +209,7 @@ struct Quote: Identifiable {
     var name: String
     var price: Double
     var changePct: Double
+    var changeKnown: Bool = true
     /// 昨收（全校验用：缺失/异常或涨跌幅与昨收对不上都不可触发）
     var open: Double? = nil
     var high: Double? = nil

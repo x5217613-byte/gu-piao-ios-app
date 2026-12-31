@@ -6,7 +6,7 @@ struct MoreLandingPage: View {
     var body: some View {
         NavigationStack(path: $path) {
             AppPage(title: "更多") {
-                SpaceCard {
+                VStack(spacing: 0) {
                     row(.news, "newspaper", "消息面", "九项资料入口")
                     row(.reminders, "bell", "提醒中心", "待处理提醒与记录")
                     row(.risk, "shield", "持仓与组合风险", "指定账户 · 同币估值")
@@ -15,7 +15,9 @@ struct MoreLandingPage: View {
                     row(.backup, "externaldrive", "备份与恢复", "本地文件 · 预览后确认")
                     row(.theme, "paintpalette", "主题与换色", "保留涨跌文字和符号")
                     row(.about, "info.circle", "关于", "版本与使用范围")
-                }
+                }.padding(.horizontal, 16).padding(.vertical, 4)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
             }
             .navigationDestination(for: MorePage.self) { destination($0) }
             .onAppear { consumeRoute() }
@@ -23,7 +25,7 @@ struct MoreLandingPage: View {
         }
     }
     private func row(_ page: MorePage, _ icon: String, _ title: String, _ subtitle: String) -> some View {
-        NavigationLink(value: page) { IconRow(icon: icon, title: title, sub: subtitle) }.buttonStyle(.plain)
+        NavigationLink(value: page) { CompactMenuRow(icon: icon, title: title, subtitle: subtitle) }.buttonStyle(.plain)
     }
     @ViewBuilder private func destination(_ page: MorePage) -> some View {
         switch page {

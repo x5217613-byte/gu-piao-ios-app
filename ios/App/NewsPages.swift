@@ -3,11 +3,16 @@ import SwiftUI
 struct NewsHubPage: View {
     var body: some View {
         AppPage(title: "消息面") {
-            ForEach(NewsPage.allCases) { page in
-                NavigationLink { NewsDestinationPage(page: page) } label: {
-                    SpaceCard { IconRow(icon: page.icon, title: page.title, sub: page.subtitle) }
-                }.buttonStyle(.plain).accessibilityIdentifier("news-\(page.rawValue)")
-            }
+            VStack(spacing: 0) {
+                ForEach(NewsPage.allCases) { page in
+                    NavigationLink { NewsDestinationPage(page: page) } label: {
+                        CompactMenuRow(icon: page.icon, title: page.title, subtitle: page.subtitle)
+                    }.buttonStyle(.plain).accessibilityIdentifier("news-\(page.rawValue)")
+                    if page != NewsPage.allCases.last { Divider() }
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 4)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
         }
     }
 }

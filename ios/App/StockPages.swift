@@ -146,15 +146,15 @@ struct StockHealthPage: View {
             Text(context.stock.name).font(.title2.weight(.semibold))
             SpaceCard {
                 let closes = lines.map(\.close)
-                IconRow(icon: "chart.line.uptrend.xyaxis", title: "趋势", sub: closes.count >= 60 ? "最新收盘\(String(format: "%.3f", closes.last ?? 0))；20日均线\(String(format: "%.3f", closes.suffix(20).reduce(0, +) / 20))" : "历史不足60日，暂无趋势依据", chevron: false)
-                IconRow(icon: "speedometer", title: "动量", sub: closes.count > 20 && closes[closes.count - 21] > 0 ? "近20日变化\(pctText(((closes.last ?? 0) / closes[closes.count - 21] - 1) * 100))" : "历史资料不足", chevron: false)
                 IconRow(icon: "tag", title: "估值", sub: "PE \(pe.map { String(format: "%.2f", $0) } ?? "资料不足") · PB \(pb.map { String(format: "%.2f", $0) } ?? "资料不足")", chevron: false)
                 IconRow(icon: "building.2", title: "盈利资料", sub: roe.map { "ROE \(String(format: "%.2f%%", $0))；报告期未提供" } ?? "ROE资料不足，不填中性分", chevron: false)
+                IconRow(icon: "doc.text", title: "财务", sub: "未接完整财务健康资料，不用趋势或盈利替代偿债能力", chevron: false)
+                IconRow(icon: "chart.bar", title: "交易活跃度", sub: "当前日K模型未保留成交量序列，资料不足，不填行业排名", chevron: false)
                 IconRow(icon: "waveform.path", title: "波动风险", sub: HealthFacts.volatilityPct(closes).map { "历史日收益年化波动\(String(format: "%.1f%%", $0))（252日假设，非预测）" } ?? "历史资料不足，不推断未来回撤或行业排名", chevron: false)
             }
             PageEvidenceLine(sourceTime: lines.last?.date ?? "未知", fetchedAt: fetchedAt)
             Text("估值和ROE的源日期未提供，不把日K日期当财报日期；无综合荐股分。").font(.caption).foregroundStyle(.secondary)
-            DisclosureGroup("查看计算依据") { Text("趋势仅使用历史收盘及20/60日均线；动量为最近20个交易日收盘比值。PE/PB/ROE直接来自已有专题接口，缺失不补分。") }
+            DisclosureGroup("查看计算依据") { Text("PE/PB/ROE直接来自已有专题接口；波动按历史日收益和252日年化假设计算。财务与成交量资料未接入，缺失不补分。") }
             if !note.isEmpty { Text(note).foregroundStyle(.secondary) }
         }.task { await load() }
     }

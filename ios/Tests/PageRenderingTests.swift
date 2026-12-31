@@ -144,14 +144,22 @@ final class PageRenderingTests: XCTestCase {
             ForEach(PrimaryTab.allCases) { item in
                 Group {
                     if item == tab {
-                        NavigationStack { view }
-                            .safeAreaInset(edge: .top) { Text("测试夹具 · 演示数据 · 不是真实行情").font(.caption).padding(6).frame(maxWidth: .infinity).background(Color.yellow.opacity(0.2)) }
+                        Group {
+                            if ["01-", "02-", "04-", "13-", "16-", "24-", "43-", "44-"].contains(where: { name.hasPrefix($0) }) { view }
+                            else { NavigationStack { view } }
+                        }
                     } else { Color.clear }
                 }.tabItem { Label(item.title, systemImage: item.icon) }.tag(item.rawValue)
             }
         }.environmentObject(vm).environment(\.dynamicTypeSize, large ? .accessibility2 : .large)
             .preferredColorScheme(dark ? .dark : .light).tint(.blue)
-        let controller = UIHostingController(rootView: content)
+        let labeled = VStack(spacing: 0) {
+            Text("测试夹具 · 演示数据 · 不是真实行情")
+                .font(.system(size: 11)).lineLimit(1).padding(.vertical, 5)
+                .frame(maxWidth: .infinity).background(Color.yellow.opacity(0.2))
+            content
+        }
+        let controller = UIHostingController(rootView: labeled)
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first { window = UIWindow(windowScene: scene) }
         else { window = UIWindow(frame: .zero) }

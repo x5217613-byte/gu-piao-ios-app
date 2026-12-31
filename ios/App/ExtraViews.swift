@@ -495,7 +495,7 @@ func healthExplain(_ h: HealthCheck) -> String {
     return text + "。综合分只帮你看懂现状，不是买卖结论。"
 }
 
-struct MoodView: View {
+struct LegacyMoodView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
         PageScroll {
@@ -560,7 +560,7 @@ struct BoardsView: View {
                 ForEach(vm.boardsBottom) { b in BoardRow(b: b) }
             }
             SpaceCard {
-                Text("板块轮动只说明钱今天去了哪，不代表明天还去。").font(.caption).foregroundStyle(.secondary)
+                Text("板块涨跌和成交额变化不等于资金净流入，也不代表之后排序。近5日序列与历史成分日期尚未接入，不开放历史成分回测。").font(.caption).foregroundStyle(.secondary)
             }
         }
         .themeBackground()
@@ -616,12 +616,12 @@ struct BillboardView: View {
                                 .foregroundStyle(item.netAmt >= 0 ? .red : .green)
                                 .lineLimit(1).minimumScaleFactor(0.8)
                         }
-                        Text(item.reason).font(.caption).foregroundStyle(.secondary)
+                        Text("披露交易日：\(item.date) · \(item.reason)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
             SpaceCard {
-                Text("上榜只说明波动大、资金进出多，不等于会涨。").font(.caption).foregroundStyle(.secondary)
+                Text("只展示来源返回的上榜披露信息，不能代表全市场机构动向或后续涨跌。原始披露链接未提供时，不伪造原文入口。").font(.caption).foregroundStyle(.secondary)
             }
         }
         .themeBackground()
@@ -631,7 +631,7 @@ struct BillboardView: View {
     }
 }
 
-struct CalendarView: View {
+struct LegacyCalendarView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
         PageScroll {
@@ -663,7 +663,7 @@ struct CalendarView: View {
     }
 }
 
-struct RemindersView: View {
+struct LegacyRemindersView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
         PageScroll {

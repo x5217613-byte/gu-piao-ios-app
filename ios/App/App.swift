@@ -187,6 +187,9 @@ final class AppViewModel: ObservableObject {
     @Published var billboardUpdatedAt: Date? = Store.load("billboardUpdatedAt", nil)
     @Published var liftUpdatedAt: Date? = Store.load("liftUpdatedAt", nil)
     @Published var mood = MarketMood()
+    @Published var moodAttemptedAt: Date? = nil
+    @Published var moodFailedAt: Date? = nil
+    @Published var moodRetainedFields: Set<String> = []
     @Published var calendar: [CalendarItem] = []
     // 专题页状态：失败保留旧值时如实标注，不把旧值当新数据
     @Published var indicesNote: String? = nil
@@ -521,7 +524,15 @@ final class AppViewModel: ObservableObject {
     /// 只刷新资金面（进资金面页/下拉时用，不必等全量专题）；失败项保留旧值并标注，不整页清空
     func refreshMood() async {
         guard allowsNetwork else { return }
+        moodAttemptedAt = Date()
         let fresh = await QuoteService.mood()
+        var retained = Set<String>()
+        if fresh.turnoverYi == nil && mood.turnoverYi != nil { retained.insert("两市成交额") }
+        if fresh.limitUp == nil && mood.limitUp != nil { retained.insert("涨跌停池") }
+        if fresh.upCount == nil && mood.upCount != nil { retained.insert("涨跌家数") }
+        if fresh.marginYi == nil && mood.marginYi != nil { retained.insert("融资余额") }
+        moodRetainedFields = retained
+        if fresh.problemNote != nil { moodFailedAt = Date() }
         var merged = fresh
         if merged.turnoverYi == nil { merged.turnoverYi = mood.turnoverYi }
         if merged.limitUp == nil {
@@ -1069,7 +1080,7 @@ struct ContentView: View {
             WatchlistLandingPage().tabItem { Label("自选", systemImage: "star") }.tag(1)
             BacktestView().tabItem { Label("回测", systemImage: "chart.line.uptrend.xyaxis") }.tag(2)
             AccountListPage().tabItem { Label("模拟", systemImage: "wallet.pass") }.tag(3)
-            MoreLandingPage().tabItem { Label("更多", systemImage: "person.crop.circle") }.tag(4)
+            MoreLandingPage().tabItem { Label("更多", systemImage: "ellipsis.circle") }.tag(4)
                 .badge(vm.reminders.filter { !$0.read }.count)
         }
         .tint(theme.accent)
@@ -1123,10 +1134,8 @@ struct HomeView: View {
                         ForEach(Array(headlines.enumerated()), id: \.element.id) { i, h in
                             if i > 0 { Divider().overlay(t.border) }
                             Button { showDigestDetail = true } label: {
-                                IconRow(icon: h.isAbnormal ? "exclamationmark.circle" : (i == 0 ? "doc.text" : "chart.bar"),
-                                        title: h.text,
-                                        sub: [h.limitation, h.timeText].compactMap { $0 }.joined(separator: " · "),
-                                        warning: h.isAbnormal)
+                                DigestSummaryRow(title: h.text,
+                                    subtitle: [h.limitation, h.timeText].compactMap { $0 }.joined(separator: " · "), warning: h.isAbnormal)
                             }.buttonStyle(.plain)
                         }
                         if headlines.isEmpty {
@@ -2123,7 +2132,7 @@ struct NewsView: View {
 }
 
 /// 国际市场单独一页（原堆在消息面入口页下方）
-struct IntlView: View {
+struct LegacyIntlView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
     @AppStorage("appAppearanceGPT") private var appearancePreference = ""
@@ -2199,38 +2208,29 @@ struct AnnouncementsView: View {
     @State private var items: [(stock: StockRef, item: NewsItem)] = []
     @State private var note: String? = nil
     @State private var loading = false
+    @State private var market: StockMarket = .a
     var body: some View {
-        let t = AppTheme.current(raw)
-        PageScroll {
-            SpaceCard {
-                CardTitle(title: "自选公告", sub: "只翻译事实，不预测 · 点开看解读")
-                if let note {
-                    Text(note).font(.caption).foregroundStyle(Color.warningGPT)
-                }
-                if loading && items.isEmpty {
-                    Text("正在查自选公告…").foregroundStyle(t.dim)
-                } else if items.isEmpty && note == nil {
-                    Text("暂时没有查到自选股公告，下拉刷新").foregroundStyle(t.dim)
-                }
+        AppPage(title: "自选公告") {
+            Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
+            Text("与自选相关的公告；全市场公告列表尚未接入，不把自选记录当全部公告。")
+                .font(.caption).foregroundStyle(.secondary)
+            if market == .hk {
+                DataStateView(state: .empty, title: "港股公告尚未接入", detail: "不代表公司没有披露；请核对港交所披露易原文。")
+            } else {
+                if let note { DataStateView(state: .failed, title: "本次公告读取提示", detail: note) }
+                if loading && items.isEmpty { DataStateView(state: .loading, title: "正在核对自选公告", detail: "来源证券代码需与当前标的一致。") }
+                else if items.isEmpty && note == nil { DataStateView(state: .empty, title: "本次未查到对应公告", detail: "只说明当前返回，不替公司断言未披露。") }
                 ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(pair.stock.name)（\(pair.stock.code)）")
-                            .font(.subheadline.weight(.semibold))
-                        AnnouncementRow(item: pair.item, stockName: pair.stock.name)
-                    }
-                    .padding(.vertical, 4)
-                    Divider().overlay(t.border)
-                }
-                if vm.watchlist.contains(where: { $0.market == .hk }) {
-                    Text("港股公告暂无数据源接入，不拿 A 股公告冒充；重要事项请查港交所披露易原文。")
-                        .font(.caption).foregroundStyle(t.dim)
+                    NavigationLink { AnnouncementReadingPage(item: pair.item, stock: pair.stock) } label: {
+                        SpaceCard {
+                            Text(pair.item.title).font(.body.weight(.semibold)).lineLimit(2)
+                            Text("\(pair.stock.name) · \(pair.stock.code) · \(pair.item.time)").font(.caption).foregroundStyle(.secondary)
+                            Text("\(pair.item.source)\(pair.item.title.contains("更正") ? " · 更正" : "")").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.buttonStyle(.plain)
                 }
             }
-        }
-        .navigationTitle("自选公告")
-        .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { if items.isEmpty { await load() } }
+        }.refreshable { await load() }.task { if items.isEmpty { await load() } }
     }
     private func load() async {
         guard vm.allowsNetwork else { note = "隔离夹具未接公告网络"; return }

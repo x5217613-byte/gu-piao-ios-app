@@ -20,7 +20,8 @@ struct RestorePreviewPage: View {
                     ForEach(next.accounts) { account in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(account.name).font(.headline)
-                            Text("现金 \(account.cash) · 本金 \(account.principal) · 持仓\(account.positions.count)只 · 流水\(account.trades.count)笔")
+                            Text("现金 \(String(format: "%.2f", account.cash)) · 本金 \(String(format: "%.2f", account.principal)) · \(next.safety[account.id]?.currency ?? "币种待核对")")
+                            Text("持仓\(account.positions.count)只 · 流水\(account.trades.count)笔")
                             Text(next.safety[account.id]?.currency ?? "市场币种待核对")
                             Text(next.safety[account.id]?.pauseReason ?? "恢复后安全暂停")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -32,7 +33,7 @@ struct RestorePreviewPage: View {
                         Text("原账已有变化，请取消后重新预览。当前数据保持原样。")
                             .foregroundStyle(Color.warningGPT)
                     }
-                    Button("确认按所选方式恢复", action: confirm).buttonStyle(.borderedProminent)
+                    Button("确认按所选方式恢复", action: confirm).buttonStyle(PrimaryPageButtonStyle())
                         .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision)
                 } else { Text("预览数据无效，不允许恢复。") }
                 Button("取消，保留当前数据", action: cancel).frame(minHeight: 44)
