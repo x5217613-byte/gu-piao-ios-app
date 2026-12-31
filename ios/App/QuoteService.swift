@@ -82,15 +82,22 @@ enum QuoteService {
     /// 绕开 HTTP 缓存：缓存响应不算一源，不能拿它过单源全校验。
     private static func fetchGBK(_ urlString: String, referer: String) async -> String? {
         guard let url = URL(string: urlString) else { return nil }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                             timeoutInterval: 8)
-        req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)", forHTTPHeaderField: "User-Agent")
-        req.setValue(referer, forHTTPHeaderField: "Referer")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        let gbk = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
-            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
-        return String(data: data, encoding: gbk)
+        // 真机 5G 下源站偶发超时/拦截：浏览器式请求头 + 失败重试一次（仍限频、不绕过限流）
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 12)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+            req.setValue(referer, forHTTPHeaderField: "Referer")
+            req.setValue("*/*", forHTTPHeaderField: "Accept")
+            req.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { continue }
+            let gbk = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+            if let text = String(data: data, encoding: gbk), !text.isEmpty { return text }
+        }
+        return nil
     }
 
     /// 腾讯报价：v_sh510300="1~名称~510300~现价~昨收~今开~成交量~...~20261231114614~涨跌~涨跌幅~..."
@@ -99,9 +106,23 @@ enum QuoteService {
     /// 节点用 web.sqt.gtimg.cn（2026-12-31 实测可达；qt.gtimg.cn 当时超时）。
     private static func tencentQuotes(for stocks: [StockRef], now: Date) async -> [String: Quote] {
         let list = stocks.map { "\($0.marketPrefix)\($0.code)" }.joined(separator: ",")
-        guard let text = await fetchGBK("https://web.sqt.gtimg.cn/q=\(list)",
-                                        referer: "https://gu.qq.com/") else { return [:] }
-        return parseTencentQuotes(text, stocks: stocks, now: now)
+        var out: [String: Quote] = [:]
+        if let text = await fetchGBK("https://web.sqt.gtimg.cn/q=\(list)",
+                                     referer: "https://gu.qq.com/") {
+            out = parseTencentQuotes(text, stocks: stocks, now: now)
+        }
+        // 真机实测批量响应偶发只回 ETF、个股行缺失：缺的逐只补拉（备用节点 qt.gtimg.cn）
+        for stock in stocks where out[stock.id] == nil {
+            let key = "\(stock.marketPrefix)\(stock.code)"
+            for host in ["web.sqt.gtimg.cn", "qt.gtimg.cn"] {
+                if let text = await fetchGBK("https://\(host)/q=\(key)",
+                                             referer: "https://gu.qq.com/"),
+                   let q = parseTencentQuotes(text, stocks: [stock], now: now)[stock.id] {
+                    out[stock.id] = q; break
+                }
+            }
+        }
+        return out
     }
 
     /// 腾讯报价解析（A股与港股字段同位：1名称 2代码 3现价 4昨收 6成交量 30时间；
@@ -142,9 +163,21 @@ enum QuoteService {
     /// 停牌时现价为0、成交量为0：保留该行（显示昨收），由全校验判停牌暂停触发。
     private static func sinaQuotes(for stocks: [StockRef], now: Date) async -> [String: Quote] {
         let list = stocks.map { "\($0.marketPrefix)\($0.code)" }.joined(separator: ",")
-        guard let text = await fetchGBK("https://hq.sinajs.cn/list=\(list)",
-                                        referer: "https://finance.sina.com.cn/") else { return [:] }
-        return parseSinaQuotes(text, stocks: stocks, now: now)
+        var out: [String: Quote] = [:]
+        if let text = await fetchGBK("https://hq.sinajs.cn/list=\(list)",
+                                     referer: "https://finance.sina.com.cn/") {
+            out = parseSinaQuotes(text, stocks: stocks, now: now)
+        }
+        // 批量缺行时逐只补拉（同腾讯口径），不让整批缺失冒充个股无数据
+        for stock in stocks where out[stock.id] == nil {
+            let key = "\(stock.marketPrefix)\(stock.code)"
+            if let text = await fetchGBK("https://hq.sinajs.cn/list=\(key)",
+                                         referer: "https://finance.sina.com.cn/"),
+               let q = parseSinaQuotes(text, stocks: [stock], now: now)[stock.id] {
+                out[stock.id] = q
+            }
+        }
+        return out
     }
 
     /// 新浪报价解析：A股 0名称 2昨收 3现价 8成交量(股) 30日期 31时间；
@@ -198,16 +231,16 @@ enum QuoteService {
     /// 结果只写进说明供排查，不裁决、不补位、不触发信号/模拟成交
     private static func eastmoneyQuotes(for stocks: [StockRef], now: Date) async throws -> [String: Quote] {
         let secids = stocks.map(\.secid).joined(separator: ",")
-        let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f5,f124&secids=\(secids)")!
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                             timeoutInterval: 12)
-        req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)", forHTTPHeaderField: "User-Agent")
-        req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
-        await waitEastmoneySlot()
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        // push2 主节点实测 502/302，编号节点 82/1/2 优先、主节点兜底（同涨跌家数口径）
+        var data: Data? = nil
+        for host in breadthHosts {
+            if let d = await fetchData("https://\(host)/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3,f5,f124&secids=\(secids)",
+                                       referer: "https://quote.eastmoney.com/",
+                                       eastmoney: true, timeout: 12) {
+                data = d; break
+            }
         }
+        guard let data else { throw URLError(.badServerResponse) }
         struct Resp: Decodable {
             struct Body: Decodable {
                 struct Diff: Decodable { let f12: String; let f14: String; let f2: Double?; let f3: Double?; let f5: Double?; let f124: Double? }
@@ -218,7 +251,6 @@ enum QuoteService {
         let decoded = try JSONDecoder().decode(Resp.self, from: data)
         var out: [String: Quote] = [:]
         for d in decoded.data?.diff ?? [] {
-            // 价格缺失/为0视为诊断不可用，不拿0价覆盖旧行情；按代码+市场对号
             guard let price = d.f2, price > 0,
                   let stock = stocks.first(where: { $0.code == d.f12 }) else { continue }
             let qt = (d.f124 ?? 0) > 0 ? Date(timeIntervalSince1970: d.f124 ?? 0) : nil
@@ -346,6 +378,26 @@ enum QuoteService {
         return sh + sz
     }
 
+    /// 两市成交额备用源（腾讯指数）：v_sh000001 字段37=成交额(万元)，与新浪 s_ 同值实测一致；
+    /// 新浪拉不到时用它，任一市缺失返回 nil，不拿单市冒充两市。
+    static func parseTencentTurnoverYi(_ text: String) -> Double? {
+        func amountYi(_ key: String) -> Double? {
+            for line in text.split(separator: ";") {
+                guard line.contains("v_\(key)="), let payload = quotedPayload(String(line)) else { continue }
+                let f = payload.split(separator: "~", omittingEmptySubsequences: false).map(String.init)
+                guard f.indices.contains(37), let wan = Double(f[37]), wan > 0 else { return nil }
+                return wan / 10000
+            }
+            return nil
+        }
+        guard let sh = amountYi("sh000001"), let sz = amountYi("sz399001") else { return nil }
+        return sh + sz
+    }
+
+    /// 涨跌家数节点：push2 主节点实测 502，编号节点 82/1/2 正常，依次尝试（同空间）
+    static let breadthHosts = ["82.push2.eastmoney.com", "1.push2.eastmoney.com",
+                               "2.push2.eastmoney.com", "push2.eastmoney.com"]
+
     /// 日K（东财专题，前复权长数据；港股 secid 116.00700 同接口）：报价主源已切腾讯/新浪，K线仍用东财 push2his，
     /// 三个负载节点依次尝试（同空间），限频、查 HTTP 状态、校验返回代码一致。
     static func klines(for stock: StockRef, limit: Int = 750) async throws -> [KLine] {
@@ -445,17 +497,23 @@ extension QuoteService {
     static func fetchData(_ urlString: String, referer: String,
                           eastmoney: Bool, timeout: TimeInterval = 15) async -> Data? {
         guard let url = URL(string: urlString) else { return nil }
-        if eastmoney { await waitEastmoneySlot() }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                             timeoutInterval: timeout)
-        req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)",
-                     forHTTPHeaderField: "User-Agent")
-        req.setValue(referer, forHTTPHeaderField: "Referer")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode) else { return nil }
-        return data
+        // 失败重试一次（每次都过东财限频槽）；502/超时在真机与主节点都实测出现过
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
+            if eastmoney { await waitEastmoneySlot() }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: timeout)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+                         forHTTPHeaderField: "User-Agent")
+            req.setValue(referer, forHTTPHeaderField: "Referer")
+            req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+            req.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode), !data.isEmpty else { continue }
+            return data
+        }
+        return nil
     }
 
     static func json(_ urlString: String, referer: String = "https://quote.eastmoney.com/",
@@ -617,53 +675,83 @@ extension QuoteService {
     }
 
     static func mood(now: Date = Date()) async -> MarketMood {
+        // 四项并行拉取（旧版串行+逐日试涨停池，真机超时叠加易全挂）；任一项失败只标该项
+        async let turnoverTask = moodTurnover()
+        async let poolTask = moodLimitPool(now: now)
+        async let breadthTask = moodBreadth()
+        async let marginTask = moodMargin()
+        let turnover = await turnoverTask
+        let pool = await poolTask
+        let breadth = await breadthTask
+        let margin = await marginTask
         var m = MarketMood()
         var problems: [String] = []
-        // 两市成交额：新浪 s_ 指数（同空间），不再走东财 push2
+        if let turnover {
+            m.turnoverYi = turnover.value
+        } else { problems.append("两市成交额拉取失败（新浪/腾讯专题）") }
+        if let pool {
+            m.limitUp = pool.up; m.limitDown = pool.down; m.poolDate = pool.date
+        } else { problems.append("涨跌停家数拉取失败（东财专题）") }
+        if let breadth {
+            m.upCount = breadth.up; m.downCount = breadth.down; m.flatCount = breadth.flat
+        } else { problems.append("涨跌家数拉取失败（东财专题）") }
+        if let margin {
+            m.marginYi = margin.value; m.marginDate = margin.date
+        } else { problems.append("融资余额拉取失败（东财专题）") }
+        m.sourceNote = "两市成交额：\(turnover?.source ?? "新浪/腾讯专题") · 涨跌家数/涨跌停/融资：东财专题（延迟）"
+        m.problemNote = problems.isEmpty ? nil : problems.joined(separator: "；")
+        m.northNote = "北向资金已改为季度披露，不再公布每日净买入"
+        return m
+    }
+
+    /// 两市成交额：新浪 s_ 指数优先，拉不到用腾讯指数备用（同值口径，来源如实标注）
+    private static func moodTurnover() async -> (value: Double, source: String)? {
         if let text = await fetchGBK("https://hq.sinajs.cn/list=s_sh000001,s_sz399001",
                                      referer: "https://finance.sina.com.cn/"),
            let total = parseSinaTurnoverYi(text) {
-            m.turnoverYi = total
-        } else {
-            problems.append("两市成交额拉取失败（新浪专题）")
+            return (total, "新浪专题")
         }
-        // 涨停/跌停家数：东财 push2ex，日期按北京时间往前找最近有数据的一天
-        var poolFound = false
+        if let text = await fetchGBK("https://web.sqt.gtimg.cn/q=sh000001,sz399001",
+                                     referer: "https://gu.qq.com/"),
+           let total = parseTencentTurnoverYi(text) {
+            return (total, "腾讯专题（新浪暂取不到）")
+        }
+        return nil
+    }
+
+    /// 涨停/跌停家数：东财 push2ex，日期按北京时间往前找最近有数据的一天
+    private static func moodLimitPool(now: Date) async -> (up: Int, down: Int?, date: String)? {
         for back in 0...4 {
             let day = beijingDayString(offsetDays: -back, now: now)
             let zt = "https://push2ex.eastmoney.com/getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=fbt:asc&date=\(day)"
             guard let root = await json(zt), let tc = parseLimitPoolCount(root), tc > 0 else { continue }
-            m.limitUp = tc
-            m.poolDate = "\(day.prefix(4))-\(day.dropFirst(4).prefix(2))-\(day.suffix(2))"
             let dt = "https://push2ex.eastmoney.com/getTopicDTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=fund:asc&date=\(day)"
-            if let r2 = await json(dt), let dc = parseLimitPoolCount(r2) {
-                m.limitDown = dc
+            var down: Int? = nil
+            if let r2 = await json(dt) { down = parseLimitPoolCount(r2) }
+            return (tc, down, "\(day.prefix(4))-\(day.dropFirst(4).prefix(2))-\(day.suffix(2))")
+        }
+        return nil
+    }
+
+    /// 涨跌家数：东财编号节点依次尝试（主节点 push2 实测 502），上证+深证合计
+    private static func moodBreadth() async -> (up: Int, down: Int, flat: Int)? {
+        for host in breadthHosts {
+            let url = "https://\(host)/api/qt/ulist.np/get?fltt=2&fields=f12,f104,f105,f106&secids=1.000001,0.399001"
+            if let root = await json(url), let breadth = parseBreadth(root) {
+                let total = breadth.up + breadth.down + breadth.flat
+                if total >= 1000 && total <= 12000 { return breadth }
             }
-            poolFound = true
-            break
         }
-        if !poolFound { problems.append("涨跌停家数拉取失败（东财专题）") }
-        // 涨跌家数：东财专题指数家数字段（上证+深证合计）；取不到如实标注不编造
-        if let root = await json("https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f104,f105,f106&secids=1.000001,0.399001"),
-           let breadth = parseBreadth(root) {
-            m.upCount = breadth.up; m.downCount = breadth.down; m.flatCount = breadth.flat
-        } else {
-            problems.append("涨跌家数拉取失败（东财专题）")
-        }
-        // 融资余额：东财数据中心（带 source/client，同空间）
-        if let rows = await datacenterRows(reportName: "RPTA_RZRQ_LSHJ",
-                                           columns: "DIM_DATE,RZYE",
-                                           sortColumns: "DIM_DATE", pageSize: 1),
-           let row = rows.first, let bal = num(row["RZYE"]) {
-            m.marginYi = bal / 1e8
-            m.marginDate = String(str(row["DIM_DATE"]).prefix(10))
-        } else {
-            problems.append("融资余额拉取失败（东财专题）")
-        }
-        m.sourceNote = "两市成交额：新浪专题 · 涨跌家数/涨跌停/融资：东财专题（延迟）"
-        m.problemNote = problems.isEmpty ? nil : problems.joined(separator: "；")
-        m.northNote = "北向资金已改为季度披露，不再公布每日净买入"
-        return m
+        return nil
+    }
+
+    /// 融资余额：东财数据中心双节点（datacenterRows 内依次尝试）
+    private static func moodMargin() async -> (value: Double, date: String)? {
+        guard let rows = await datacenterRows(reportName: "RPTA_RZRQ_LSHJ",
+                                              columns: "DIM_DATE,RZYE",
+                                              sortColumns: "DIM_DATE", pageSize: 1),
+              let row = rows.first, let bal = num(row["RZYE"]) else { return nil }
+        return (bal / 1e8, String(str(row["DIM_DATE"]).prefix(10)))
     }
 
     // MARK: 个股估值（东财数据中心，与空间基本面同源；不再走 push2）
@@ -770,7 +858,7 @@ extension QuoteService {
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: 12)
             req.httpMethod = "POST"
-            req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)",
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
                          forHTTPHeaderField: "User-Agent")
             req.setValue("https://www.cninfo.com.cn/", forHTTPHeaderField: "Referer")
             req.setValue("application/x-www-form-urlencoded",

@@ -16,6 +16,7 @@ struct DigestHeadline: Identifiable {
     var timeText: String
     var limitation: String? = nil   // 数据旧/暂停/样本不足等限制，跟结论同显
     var isAbnormal: Bool = false    // 异常/待处理，排最前
+    var detail: String? = nil       // 长细节，折进「查看依据」，首页只显示一句短结论
     var id: String { text }
 }
 
@@ -76,6 +77,27 @@ enum TodayDigest {
                                            "重要公告", "暂停", "过期", "冲突",
                                            "失败", "待处理", "异常"]
 
+    /// 异常长文案缩成一句短结论（细节进 sections 异常详情折叠区，首页不刷屏重复）
+    static func shortAbnormal(_ note: String) -> String {
+        if note.contains("双源都不可用") || note.contains("无可用数据") || note.contains("双源都没拉到") {
+            return "部分自选行情双源暂取不到，已暂停信号和模拟成交，细节看查看依据"
+        }
+        if note.contains("双源冲突") {
+            return "部分自选行情双源冲突，已暂停信号和模拟成交，细节看查看依据"
+        }
+        if note.contains("刷新失败") {
+            return "行情刷新失败，显示上次缓存，已暂停新信号和模拟成交"
+        }
+        if note.contains("不够新") || note.contains("暂停新信号") {
+            return "有行情不够新或双源冲突，已暂停新信号和模拟成交"
+        }
+        if note.contains("信号暂算不出") {
+            return "部分自选信号暂算不出，细节看查看依据"
+        }
+        if note.count <= 42 { return note }
+        return String(note.prefix(42)) + "…细节看查看依据"
+    }
+
     static func isAbnormalReminder(_ text: String) -> Bool {
         abnormalKeywords.contains { text.contains($0) }
     }
@@ -91,15 +113,15 @@ enum TodayDigest {
         let time = "行情截至 \(input.quoteTimeText) · 抓取于 \(input.fetchedText)"
         var out: [DigestHeadline] = []
         for note in input.abnormalNotes where !note.isEmpty {
-            out.append(DigestHeadline(text: note, timeText: time, isAbnormal: true))
+            out.append(DigestHeadline(text: shortAbnormal(note), timeText: time, isAbnormal: true, detail: note))
         }
         // 刷新失败文案已含暂停说明时不重复占一条
         if let stale = input.staleNote, !stale.isEmpty,
            !input.abnormalNotes.contains(where: { $0.contains("暂停") }) {
-            out.append(DigestHeadline(text: stale, timeText: time, isAbnormal: true))
+            out.append(DigestHeadline(text: shortAbnormal(stale), timeText: time, isAbnormal: true, detail: stale))
         }
         if let problem = input.signalProblem, !problem.isEmpty {
-            out.append(DigestHeadline(text: problem, timeText: time, isAbnormal: true))
+            out.append(DigestHeadline(text: shortAbnormal(problem), timeText: time, isAbnormal: true, detail: problem))
         }
         let abnormalCount = input.unreadReminders.filter(isAbnormalReminder).count
         if abnormalCount > 0 {
@@ -147,6 +169,19 @@ enum TodayDigest {
     /// 模拟每户/重要提醒/最近大事/来源与时间，缺项如实标注。
     static func sections(_ input: TodayDigestInput) -> [DigestSection] {
         var out: [DigestSection] = []
+        // 异常长细节只在这里折叠展示，首页第一条只留一句短结论
+        var abnormalDetail: [String] = []
+        abnormalDetail += input.abnormalNotes.filter { !$0.isEmpty }
+        if let stale = input.staleNote, !stale.isEmpty,
+           !input.abnormalNotes.contains(where: { $0.contains("暂停") }) {
+            abnormalDetail.append(stale)
+        }
+        if let problem = input.signalProblem, !problem.isEmpty {
+            abnormalDetail.append(problem)
+        }
+        if !abnormalDetail.isEmpty {
+            out.append(DigestSection(title: "异常详情", lines: abnormalDetail))
+        }
 
         var market: [String] = []
         market.append(input.marketNote.isEmpty

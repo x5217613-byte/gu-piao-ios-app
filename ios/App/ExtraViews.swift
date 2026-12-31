@@ -353,7 +353,7 @@ struct MoodView: View {
     var body: some View {
         PageScroll {
             SpaceCard {
-                CardTitle(title: "资金面与情绪", sub: "成交额新浪专题 · 涨跌停/融资东财专题（延迟）")
+                CardTitle(title: "资金面与情绪", sub: "成交额新浪/腾讯专题 · 涨跌停/融资东财专题（延迟）")
                 if let t = vm.mood.turnoverYi {
                     LabeledContent("两市成交额", value: String(format: "%.0f亿", t))
                 }
@@ -374,7 +374,7 @@ struct MoodView: View {
                     LabeledContent("融资余额", value: String(format: "%.0f亿（%@）", m, vm.mood.marginDate))
                 }
                 if vm.mood.turnoverYi == nil && vm.mood.limitUp == nil && vm.mood.marginYi == nil {
-                    Text("资金面数据拉取失败（新浪/东财专题），没有旧数据可显示；下拉重试")
+                    Text("资金面数据拉取失败（新浪/腾讯/东财专题），没有旧数据可显示；下拉重试")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -389,7 +389,8 @@ struct MoodView: View {
         }
         .themeBackground()
         .navigationTitle("资金面与情绪")
-        .refreshable { await vm.refresh() }
+        .task { await vm.refreshMood() }
+        .refreshable { await vm.refreshMood() }
     }
 }
 

@@ -394,7 +394,7 @@ final class AppViewModel: ObservableObject {
             billboardNote = billboard.isEmpty ? "龙虎榜拉取失败（东财专题），下拉重试"
                                               : "龙虎榜本次更新失败（东财专题），显示上次数据"
         }
-        mood = await QuoteService.mood()
+        await refreshMood()
         let macro = QuoteService.macroCalendar()
         if let lift = await QuoteService.liftCalendar() {
             calendar = (macro + lift).sorted { $0.date < $1.date }
@@ -404,6 +404,25 @@ final class AppViewModel: ObservableObject {
             calendarNote = "解禁日历拉取失败（东财专题），下面只显示惯例窗口预计，下拉重试"
         }
         save()
+    }
+
+    /// 只刷新资金面（进资金面页/下拉时用，不必等全量专题）；失败项保留旧值并标注，不整页清空
+    func refreshMood() async {
+        let fresh = await QuoteService.mood()
+        var merged = fresh
+        if merged.turnoverYi == nil { merged.turnoverYi = mood.turnoverYi }
+        if merged.limitUp == nil {
+            merged.limitUp = mood.limitUp; merged.limitDown = mood.limitDown
+            merged.poolDate = mood.poolDate
+        }
+        if merged.upCount == nil {
+            merged.upCount = mood.upCount; merged.downCount = mood.downCount
+            merged.flatCount = mood.flatCount
+        }
+        if merged.marginYi == nil {
+            merged.marginYi = mood.marginYi; merged.marginDate = mood.marginDate
+        }
+        mood = merged
     }
 
     private func updateMarketNote() async {
@@ -893,10 +912,9 @@ struct HomeView: View {
                         .font(.caption)
                         .foregroundStyle(vm.quotesStale ? .orange : t.dim)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let e = vm.errorText {
-                        // 失败只在卡内提示可重试，不弹窗、不清空旧数据
-                        Text(e).font(.caption).foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if vm.errorText != nil {
+                        // 异常已在今日要点第一条短句显示、细节在查看依据，这里不重复长文案，只留重试
+                        Text("有数据异常，细节看上面「查看依据」。").font(.caption).foregroundStyle(.orange)
                         Button("重试刷新") {
                             refreshing = true
                             Task { await vm.refresh(); refreshing = false }
@@ -922,10 +940,7 @@ struct HomeView: View {
                                 QuoteRow(stock: stock)
                             }.buttonStyle(.plain)
                         }
-                        if vm.errorText != nil {
-                            Text("本次刷新失败，上面是上次数据（旧），下拉重试。")
-                                .font(.caption).foregroundStyle(.orange)
-                        }
+
                     }
                 }
                 SpaceCard {
