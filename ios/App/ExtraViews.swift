@@ -20,6 +20,8 @@ struct LegacyStockDetailView: View {
     @State private var chartMode = 0
     @State private var klines: [KLine] = []
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     var body: some View {
         let t = AppTheme.current(raw)
         PageScroll {
@@ -698,6 +700,8 @@ struct RemindersView: View {
 struct BackupView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var exportURL: URL? = nil
     @State private var showImporter = false
     @State private var pending: BackupPayload? = nil
@@ -761,9 +765,12 @@ struct BackupView: View {
             NavigationStack {
                 if let payload = pending, let plan = restorePlan {
                     RestorePreviewPage(payload: payload, plan: plan) {
-                        msg = vm.confirmRestore(plan) ? "恢复完成；安全暂停保留，不补过去成交" : (vm.ledgerError ?? "未恢复")
-                        restorePlan = nil; pending = nil
+                        if vm.confirmRestore(plan) {
+                            msg = "恢复完成；安全暂停保留，不补过去成交"
+                            restorePlan = nil; pending = nil
+                        } else { msg = vm.ledgerError ?? "结果未确认，保留同一计划以便重试" }
                     } cancel: { restorePlan = nil; pending = nil }
+                    if !msg.isEmpty { Text(msg).font(.subheadline).padding() }
                 }
             }
         }

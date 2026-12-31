@@ -28,11 +28,24 @@ struct StockDetailView: View {
                 } else {
                     Text("—").font(.largeTitle)
                     DataStateView(state: vm.quotes[stock.id]?.crossNote.contains("冲突") == true ? .conflict : .expired,
-                        title: "有效当前价不可用", detail: "相关信号和成交不能用旧参考绕过。")
+                        title: "有效当前价不可用", detail: "相关信号与模拟暂停，旧参考不能用于成交。")
+                    if let q = vm.quotes[stock.id], q.price.isFinite, q.price > 0 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("旧价格参考 · 不可用于成交").font(.subheadline.weight(.semibold))
+                            Text("\(QuoteValidation.priceText(q.price)) · \(DataFreshness.timeText(q.quoteTime))")
+                            Text(q.crossNote).font(.caption).foregroundStyle(.secondary)
+                        }.padding(12).background(Color.secondary.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    Button("重试行情") { Task { await vm.refresh(quotesOnly: true) } }.buttonStyle(.borderedProminent)
                 }
                 if let q = vm.quotes[stock.id], !q.referenceQuotes.isEmpty {
-                    DisclosureGroup("两源原始参考（不可成交）") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("两源原值（不取平均）").font(.subheadline.weight(.semibold))
                         ForEach(Array(q.referenceQuotes.enumerated()), id: \.offset) { _, ref in Text("\(ref.source) · \(QuoteValidation.priceText(ref.price)) · \(DataFreshness.timeText(ref.time))") }
+                    }
+                    DisclosureGroup("查看判定规则") {
+                        Text("价差容忍 max(0.01元,较低价×0.1%)。冲突不触发；第三源只诊断，不裁决放行。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

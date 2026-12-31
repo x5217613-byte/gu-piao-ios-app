@@ -14,6 +14,7 @@ struct HoldingAdjustmentRow: Identifiable {
     var id = UUID()
     var position: Position
     var action = "merge"
+    var reviewed = false
 }
 
 extension AppViewModel {

@@ -14,17 +14,22 @@ struct AccountAdjustmentView: View {
     @State private var showFile = false
     var body: some View {
         NavigationStack(path: $path) {
-        AppPage(title: "导入来源") {
+        AppPage(title: "持仓导入 · 选择资料") {
+            ImportStepHeading(step: 1, title: "先选择资料")
             SpaceCard {
                 CardTitle(title: "导入来源", sub: "记账持仓校准 · 不生成成交")
                 Text("目标：\(vm.accounts.first { $0.id == accountID }?.name ?? "未知账户") · \(vm.accountSafety[accountID]?.currency ?? "币种待核对")")
                 Text("仅记账持仓校准，不生成成交，不改本金，不猜测外部流入。旧独立持仓不会自动搬入。")
+                Label("截图本地识别暂不提供", systemImage: "photo")
+                Text("本入口只接已验证的CSV校准；不上传截图。可使用下方模板逐项填写。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Button("选择本地CSV文件") { showFile = true }.frame(minHeight: 44)
                 Text("每行代码,股数,每股成本；仅支持1MB内UTF-8。图片识别不在此入口提供。")
                     .font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $csv).frame(minHeight: 130).accessibilityLabel("持仓CSV文本")
-                Button("解析并逐项核对") { parse(); if !rows.isEmpty { path.append(.review) } }
+                Button("下一步：逐只核对") { parse(); if !rows.isEmpty { path.append(.review) } }
                     .buttonStyle(.borderedProminent).frame(minHeight: 44)
+                    .disabled(csv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if !message.isEmpty { Text(message).accessibilityIdentifier("adjustment-message") }
             }
         }
@@ -34,6 +39,7 @@ struct AccountAdjustmentView: View {
             case .review:
                 AccountAdjustmentReviewPage(accountID: accountID, rows: $rows, cashChoice: $cashChoice, cash: $cash) {
                     do {
+                        guard HoldingImportParser.canPreview(rows, market: vm.accountSafety[accountID]?.market, cashChoice: cashChoice, cash: cash) else { throw StateError.invalid }
                         plan = try vm.previewAdjustment(accountID: accountID, rows: rows,
                             cashChoice: cashChoice, newCash: Double(cash))
                         path.append(.confirm)
@@ -42,9 +48,12 @@ struct AccountAdjustmentView: View {
             case .confirm:
                 if let plan {
                     AccountAdjustmentConfirmPage(accountID: accountID, rows: rows, cashChoice: cashChoice, plan: plan) {
-                        message = vm.confirmRestore(plan) ? "校准已保存，不生成成交" : (vm.ledgerError ?? "未写入")
-                        self.plan = nil; path.removeAll()
+                        if vm.confirmRestore(plan) {
+                            message = "校准已保存，不生成成交"
+                            self.plan = nil; rows = []; csv = ""; path.removeAll()
+                        } else { message = vm.ledgerError ?? "保存结果未确认；保留同一计划，可重试" }
                     } cancel: { self.plan = nil; path.removeLast() }
+                    if !message.isEmpty { Text(message).font(.subheadline).foregroundStyle(.secondary) }
                 } else { Text("预览已失效，请返回重新核对；尚未写入") }
             }
         }
@@ -65,17 +74,8 @@ struct AccountAdjustmentView: View {
     private func parse() {
         plan = nil
         guard let market = vm.accountSafety[accountID]?.market else { message = "先核对账户市场币种"; return }
-        var parsed: [HoldingAdjustmentRow] = []
-        for line in csv.split(whereSeparator: \.isNewline) {
-            let fields = line.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-            if fields == ["code", "shares", "cost"] || fields == ["代码", "股数", "成本"] { continue }
-            guard fields.count == 3, StockCodeParser.isValid(code: fields[0], market: market),
-                  let shares = Int(fields[1]), shares > 0, let cost = Double(fields[2]), cost.isFinite, cost > 0 else {
-                rows = []; message = "存在无效行，尚未写入"; return
-            }
-            parsed.append(HoldingAdjustmentRow(position: Position(code: fields[0], name: fields[0], shares: shares, cost: cost, market: market)))
-        }
-        rows = parsed; message = "逐项核对；取消和预览不写账"
+        do { rows = try HoldingImportParser.parse(csv, market: market); message = "逐项核对；取消和预览不写账" }
+        catch { rows = []; message = "存在重复代码或无效行；请检查市场、正整数股数及有效成本。整份未写入。" }
     }
 }
 
@@ -90,17 +90,13 @@ struct AccountAdjustmentReviewPage: View {
     let preview: () -> Void
     let message: () -> String
     var body: some View {
-        AppPage(title: "导入核对") {
+        AppPage(title: "持仓导入 · 逐只核对") {
+            ImportStepHeading(step: 2, title: "逐项修改并确认")
             SpaceCard {
                 CardTitle(title: "逐项核对", sub: "目标账户市场币种明确后才能生成计划")
                 Text(vm.accounts.first { $0.id == accountID }?.name ?? "账户不存在")
                 ForEach($rows) { $row in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("\(row.position.code) · \(row.position.shares)股 · 每股成本\(row.position.cost)")
-                        Picker("处理", selection: $row.action) {
-                            Text("合并").tag("merge"); Text("替换").tag("replace"); Text("跳过").tag("skip")
-                        }.pickerStyle(.segmented)
-                    }.padding(.vertical, 8)
+                    HoldingAdjustmentRowEditor(row: $row)
                 }
             }
             SpaceCard {
@@ -111,8 +107,10 @@ struct AccountAdjustmentReviewPage: View {
                 if cashChoice == "set" { TextField("新现金余额", text: $cash).keyboardType(.decimalPad).textFieldStyle(.roundedBorder) }
                 Text("本金保持不变。买入日未知，不自动赋予T+1卖出资格；暂停边界保留。")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("生成确认预览", action: preview).buttonStyle(.borderedProminent)
-                    .frame(minHeight: 44).disabled(rows.isEmpty || cashChoice.isEmpty)
+                Text("已确认 \(rows.filter(\.reviewed).count)/\(rows.count) 项").font(.subheadline)
+                Button("下一步：确认预览", action: preview).buttonStyle(.borderedProminent)
+                    .frame(minHeight: 44)
+                    .disabled(!HoldingImportParser.canPreview(rows, market: vm.accountSafety[accountID]?.market, cashChoice: cashChoice, cash: cash))
                 if !message().isEmpty { Text(message()) }
             }
         }.navigationTitle("导入核对")
@@ -128,11 +126,13 @@ struct AccountAdjustmentConfirmPage: View {
     let confirm: () -> Void
     let cancel: () -> Void
     var body: some View {
-        AppPage(title: "导入确认") {
+        AppPage(title: "持仓导入 · 确认写入") {
+            ImportStepHeading(step: 3, title: "核对后写入目标账户")
             if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes),
                let account = next.accounts.first(where: { $0.id == accountID }) {
                 SpaceCard {
                     CardTitle(title: "确认变更", sub: account.name)
+                    Text("币种 \(next.safety[accountID]?.currency ?? "待核对") · 持仓 \(account.positions.count) 只")
                     Text("现金：\(vm.accounts.first { $0.id == accountID }?.cash ?? 0) → \(account.cash)")
                     Text(cashChoice == "keep" ? "已选择：保留现有现金" : "已选择：填写新现金余额（独立现金校准审计）")
                     ForEach(rows) { row in
@@ -145,11 +145,44 @@ struct AccountAdjustmentConfirmPage: View {
                     if vm.ledger?.state.revision != plan.baseRevision {
                         Text("原账已有变化，预览失效。请返回重新核对。").foregroundStyle(Color.warningGPT)
                     }
-                    Button("确认持仓校准", action: confirm).buttonStyle(.borderedProminent)
+                    Button("确认导入到模拟账户", action: confirm).buttonStyle(.borderedProminent)
                         .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision)
                     Button("返回修改/取消", action: cancel).frame(minHeight: 44)
                 }
             } else { Text("计划数据无效，未写入。请返回重新核对。") }
         }.navigationTitle("导入确认")
+    }
+}
+
+struct ImportStepHeading: View {
+    let step: Int
+    let title: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("步骤 \(step)/3").font(.subheadline.weight(.semibold)).foregroundStyle(.blue)
+            Text(title).font(.title3.weight(.semibold))
+            Text("确认前不写入；返回修改后重新生成计划。取消不改原账户。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct HoldingAdjustmentRowEditor: View {
+    @Binding var row: HoldingAdjustmentRow
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(row.position.market == .hk ? "港股 · HKD" : "A股 · CNY").font(.subheadline)
+            TextField("证券代码", text: $row.position.code).keyboardType(.numberPad)
+            TextField("股数", value: $row.position.shares, format: .number).keyboardType(.numberPad)
+            TextField("每股成本", value: $row.position.cost, format: .number).keyboardType(.decimalPad)
+            Picker("重复项处理", selection: $row.action) {
+                Text("合并").tag("merge"); Text("替换").tag("replace"); Text("跳过").tag("skip")
+            }.pickerStyle(.segmented)
+            Toggle("已核对市场、代码、股数、成本和处理方式", isOn: $row.reviewed)
+        }.textFieldStyle(.roundedBorder).padding(.vertical, 8)
+        .onChange(of: row.position.code) { _ in row.reviewed = false }
+        .onChange(of: row.position.shares) { _ in row.reviewed = false }
+        .onChange(of: row.position.cost) { _ in row.reviewed = false }
+        .onChange(of: row.action) { _ in row.reviewed = false }
     }
 }

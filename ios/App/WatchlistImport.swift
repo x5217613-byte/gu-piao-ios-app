@@ -196,11 +196,17 @@ struct WatchlistImportView: View {
 @EnvironmentObject var vm: AppViewModel
 @Environment(\.dismiss) private var dismiss
 @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
 @State private var pickerItems: [PhotosPickerItem] = []
 @State private var images: [UIImage] = []
 @State private var candidates: [ImportCandidate] = []
 @State private var busy = false
 @State private var message = ""
+
+init(candidates: [ImportCandidate] = []) {
+    _candidates = State(initialValue: candidates)
+}
 
 private var selectedCount: Int { candidates.filter { $0.selected && !$0.already}.count}
 

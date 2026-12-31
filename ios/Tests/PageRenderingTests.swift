@@ -39,19 +39,25 @@ final class PageRenderingTests: XCTestCase {
             quoteTime: now, fetchedAt: now, source: "测试夹具双源", crossNote: "测试夹具：有效展示，不代表真实行情")
         quote.open = 10; quote.high = 10; quote.low = 10
         vm.quotes[stock.id] = quote
+        vm.quoteTime = now; vm.updatedAt = now
         vm.mood.turnoverYi = 1234; vm.mood.upCount = 100; vm.mood.downCount = 90; vm.mood.poolDate = "测试来源日"
         vm.boardsTop = [BoardItem(name: "测试夹具板块", changePct: 1.2)]
         vm.news = [NewsItem(title: "测试夹具快讯，不是真实消息", time: "测试来源时间", source: "测试夹具")]
         vm.calendar = [CalendarItem(date: "测试日期", title: "测试夹具事项", kind: "预计")]
         let context = AccountPageContext(accountID: id), stockContext = StockPageContext(stock: stock)
-        let adjustmentRows = [HoldingAdjustmentRow(position: Position(code: stock.code, name: stock.name, shares: 100, cost: 9, market: .a))]
+        let adjustmentRows = [HoldingAdjustmentRow(position: Position(code: stock.code, name: stock.name, shares: 100, cost: 9, market: .a), reviewed: true)]
         let adjustmentPlan = try vm.previewAdjustment(accountID: id, rows: adjustmentRows, cashChoice: "keep", newCash: nil)
         let backup = vm.makeBackup(theme: AppTheme.light.rawValue)
         let restorePlan = try vm.previewRestore(backup, mode: "replace")
         let closes = (0..<200).map { 10 + Double($0) * 0.01 + sin(Double($0) / 10) }
         let backtest = try XCTUnwrap(Backtester.run(closes: closes, strategy: .dualMA))
-        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: nil, fetchedAt: now)
+        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: nil, fetchedAt: now, benchmarkEquity: closes.map { $0 / closes[0] })
         let pages: [(String, AnyView, PrimaryTab)] = [
+            ("01-home", AnyView(HomeView(tab: .constant(0))), .home),
+            ("04-watchlist-ocr", AnyView(WatchlistImportView(candidates: [ImportCandidate(code: "600000", name: "测试夹具待核对", selected: false)])), .watch),
+            ("07-announcement-reading", AnyView(AnnouncementReadingPage(item: vm.news[0], stock: stock)), .more),
+            ("35-notification-center", AnyView(RemindersView()), .more),
+            ("37-ah-premium", AnyView(AppPage(title: "AH溢价") { AHPremiumCard(stock: StockRef(code: "601318", name: "测试夹具配对A股", market: .a)) }), .more),
             ("02-watchlist", AnyView(WatchlistLandingPage()), .watch), ("03-search-add", AnyView(SearchWatchPage()), .watch),
             ("05-stock-overview", AnyView(StockDetailView(stock: stock)), .watch),
             ("06-stock-announcements", AnyView(StockDetailView(stock: stock, section: .announcements)), .watch),
@@ -62,7 +68,7 @@ final class PageRenderingTests: XCTestCase {
             ("12-board-lot", AnyView(BoardLotPage(context: StockPageContext(stock: StockRef(code: "00700", name: "测试夹具港股", market: .hk)))), .watch),
             ("13-backtest-config", AnyView(BacktestView()), .backtest),
             ("14-backtest-results", AnyView(BacktestResultPage(snapshot: snapshot)), .backtest),
-            ("15-walk-forward", AnyView(RollingResearchPage(context: stockContext)), .backtest),
+            ("15-walk-forward", AnyView(BacktestRollingResultPage(snapshot: snapshot)), .backtest),
             ("16-accounts", AnyView(AccountListPage()), .paper), ("17-account-detail", AnyView(AccountDetailPage(context: context)), .paper),
             ("18-holdings", AnyView(AccountHoldingsPage(context: context)), .paper), ("19-ledger", AnyView(AccountLedgerPage(context: context)), .paper),
             ("20-trade-review", AnyView(AccountReviewPage(context: context, now: now)), .paper),
@@ -85,17 +91,52 @@ final class PageRenderingTests: XCTestCase {
             ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("RenderEvidence")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let oldTheme = UserDefaults.standard.string(forKey: "appThemeGPT")
-        defer { UserDefaults.standard.set(oldTheme, forKey: "appThemeGPT") }
+        let oldAppearance = UserDefaults.standard.string(forKey: "appAppearanceGPT")
+        let oldAccent = UserDefaults.standard.string(forKey: "appAccentGPT")
+        defer {
+            UserDefaults.standard.set(oldTheme, forKey: "appThemeGPT")
+            UserDefaults.standard.set(oldAppearance, forKey: "appAppearanceGPT")
+            UserDefaults.standard.set(oldAccent, forKey: "appAccentGPT")
+        }
+        UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
+        UserDefaults.standard.set("blue", forKey: "appAccentGPT")
         for (name, view, tab) in pages {
             UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
             try capture(name: name + "--light", view: view, tab: tab, vm: vm, root: root, dark: false, large: false)
         }
+        // State captures use the same production views and this temporary fixture model only.
+        let originalWatch = vm.watchlist, originalQuotes = vm.quotes
+        vm.watchlist = []
+        try capture(name: "43-empty--light", view: AnyView(WatchlistLandingPage()), tab: .watch, vm: vm, root: root, dark: false, large: false)
+        vm.watchlist = originalWatch; vm.quotes = [:]; vm.refreshingQuotes = true
+        try capture(name: "44-loading--light", view: AnyView(HomeView(tab: .constant(0))), tab: .home, vm: vm, root: root, dark: false, large: false)
+        vm.refreshingQuotes = false; vm.quotes = originalQuotes
+        vm.mood.problemNote = "测试夹具：本次更新失败；以下为原日期历史参考，不是新数据"
+        vm.mood.sourceNote = "测试夹具来源；原数据2026-12-30 15:00；失败尝试2026-12-31 10:00，时刻分开"
+        try capture(name: "45-failed-stale--light", view: AnyView(MoodView()), tab: .more, vm: vm, root: root, dark: false, large: false)
+        var stale = quote
+        stale.quoteTime = now.addingTimeInterval(-11 * 86400); stale.fromCache = true; stale.trusted = false
+        stale.crossNote = "测试夹具：数据已过期，相关信号与模拟暂停"; stale.currentPriceValid = false
+        vm.quotes[stock.id] = stale
+        try capture(name: "46-expired--light", view: AnyView(StockDetailView(stock: stock)), tab: .watch, vm: vm, root: root, dark: false, large: false)
+        var conflict = quote
+        conflict.trusted = false; conflict.currentPriceValid = false; conflict.crossNote = "测试夹具：双源冲突，不取平均，第三源不裁决"
+        conflict.referenceQuotes = [QuoteReference(source: "测试腾讯", price: 10, time: now), QuoteReference(source: "测试新浪", price: 10.2, time: now)]
+        vm.quotes[stock.id] = conflict
+        try capture(name: "47-conflict--light", view: AnyView(StockDetailView(stock: stock)), tab: .watch, vm: vm, root: root, dark: false, large: false)
+        vm.quotes = originalQuotes
+        let pageNames = pages.map { $0.0 } + ["43-empty", "44-loading", "45-failed-stale", "46-expired", "47-conflict"]
+        XCTAssertEqual(Set(pageNames).count, 47, "47个编号都必须有实际PNG，缺页不得冒充覆盖")
+        let manifest = pageNames.sorted().map { $0 + "--light.png" }.joined(separator: "\n")
+        try manifest.write(to: root.appendingPathComponent("MANIFEST.txt"), atomically: true, encoding: .utf8)
         UserDefaults.standard.set(AppTheme.obsidian.rawValue, forKey: "appThemeGPT")
+        UserDefaults.standard.set("dark", forKey: "appAppearanceGPT")
         try capture(name: "25-news-hub--dark", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: true, large: false)
         UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
+        UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
         try capture(name: "25-news-hub--large-type", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true)
         XCTAssertEqual(DenyFixtureNetwork.attempted, 0, "候选截图不得请求真实网络")
-        print("RENDER_EVIDENCE \(pages.count + 2) PNGs; test fixture only; no visual acceptance claimed")
+        print("RENDER_EVIDENCE \(pages.count + 7) PNGs; test fixture only; no visual acceptance claimed")
     }
     private func capture(name: String, view: AnyView, tab: PrimaryTab, vm: AppViewModel, root: URL, dark: Bool, large: Bool) throws {
         let oldWindow = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)

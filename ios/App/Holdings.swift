@@ -204,6 +204,8 @@ enum HoldingSummary {
 struct HoldingsView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var showImport = false
     @State private var showManual = false
     @State private var assetsAText = ""
@@ -414,6 +416,8 @@ struct HoldingImportView: View {
     @EnvironmentObject var vm: AppViewModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var candidates: [HoldingCandidate] = []
     @State private var busy = false

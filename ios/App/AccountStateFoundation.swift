@@ -44,6 +44,8 @@ struct AccountStatePackage: Codable {
     var archivedSafety: [UUID: AccountSafetyState] = [:]
     var priceAlertLastCheckedAt: Date? = nil
     var theme: String? = nil
+    var appearance: String? = nil
+    var accent: String? = nil
 
     static func legacyPreview(accounts: [PaperAccount], now: Date) -> Self {
         var safety: [UUID: AccountSafetyState] = [:]
@@ -60,6 +62,8 @@ struct AccountStatePackage: Codable {
     }
 
     func validate() throws {
+        guard appearance.map({ AppAppearance(rawValue: $0) != nil }) ?? true,
+              accent.map({ AppAccent(rawValue: $0) != nil }) ?? true else { throw StateError.invalid }
         guard version == 2, revision >= 0,
               Set(accounts.map(\.id)).count == accounts.count,
               Set(safety.keys) == Set(accounts.map(\.id)),

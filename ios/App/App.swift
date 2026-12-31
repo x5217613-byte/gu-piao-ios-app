@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import UIKit
 
 @main
 struct GuPiaoApp: App {
@@ -33,6 +34,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     case crimson = "中国红"
     var id: String { rawValue }
     var accent: Color {
+        if let choice = AppAccent(rawValue: UserDefaults.standard.string(forKey: "appAccentGPT") ?? "") { return choice.color }
         switch self {
         case .navy: return Color(red: 0.96, green: 0.71, blue: 0.27)
         case .light: return Color(red: 0.145, green: 0.388, blue: 0.922) // #2563EB
@@ -63,11 +65,20 @@ enum AppTheme: String, CaseIterable, Identifiable {
         }
     }
     var scheme: ColorScheme { self == .light ? .light : .dark }
-    static func current(_ raw: String) -> AppTheme { AppTheme(rawValue: raw) ?? .light }
+    static func current(_ raw: String) -> AppTheme {
+        switch UserDefaults.standard.string(forKey: "appAppearanceGPT") {
+        case "light": return .light
+        case "dark": return .obsidian
+        case "system": return UITraitCollection.current.userInterfaceStyle == .dark ? .obsidian : .light
+        default: return AppTheme(rawValue: raw) ?? .light
+        }
+    }
 }
 
 struct ThemeBackground: ViewModifier {
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     func body(content: Content) -> some View {
         let theme = AppTheme.current(raw)
         return content
@@ -81,43 +92,6 @@ struct ThemeBackground: ViewModifier {
 
 extension View {
     func themeBackground() -> some View { modifier(ThemeBackground()) }
-}
-
-struct ThemePickerView: View {
-    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
-    var body: some View {
-        List {
-            Section("选一个颜色，马上生效") {
-                ForEach(AppTheme.allCases) { theme in
-                    Button {
-                        raw = theme.rawValue
-                    } label: {
-                        HStack(spacing: 12) {
-                            Circle()
-                                .fill(LinearGradient(colors: [theme.backgroundTop, theme.accent],
-                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 34, height: 34)
-                                .overlay(Circle().strokeBorder(Color.secondary.opacity(0.35)))
-                            Text(theme.rawValue).foregroundStyle(.primary)
-                            Spacer()
-                            if raw == theme.rawValue {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(theme.accent)
-                            }
-                        }
-                    }
-                }
-            }
-            Section {
-                Text("本人研究试用、延迟数据，许可未确认。仅供研究学习，不构成投资建议。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("涨跌还是红涨绿跌，不跟主题变。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .themeBackground()
-        .navigationTitle("换颜色")
-    }
 }
 
 /// 数据可信：报价腾讯/新浪双源互备交叉验证（价差容忍 max(0.01元, 两源较低价×0.1%) 同空间，不用均价），
@@ -197,6 +171,7 @@ final class AppViewModel: ObservableObject {
     @Published var quotesStale: Bool = false     // 有自选过期/未知/双源冲突/停牌/缓存/刷新失败
     @Published var quoteSourceText: String = ""  // 本次实际来源汇总，如「腾讯+新浪双源一致 3只」
     @Published var errorText: String? = nil
+    @Published var refreshingQuotes = false
     @Published var marketNote: String = ""
     @Published var signals: [SignalItem] = []
     @Published var reminders: [ReminderItem] = []
@@ -252,6 +227,8 @@ final class AppViewModel: ObservableObject {
         accounts = state.accounts; accountSafety = state.safety
         priceAlertLastCheckedAt = state.priceAlertLastCheckedAt
         if let theme = state.theme { UserDefaults.standard.set(theme, forKey: "appThemeGPT") }
+        if let appearance = state.appearance { UserDefaults.standard.set(appearance, forKey: "appAppearanceGPT") }
+        if let accent = state.accent { UserDefaults.standard.set(accent, forKey: "appAccentGPT") }
         watchlist = state.watchlist; holdings = state.holdings
         reminders = state.reminders; priceAlerts = state.priceAlerts
         hkLotSizes = state.lots.filter { $0.value.source != .legacyUnreviewed }
@@ -411,6 +388,9 @@ final class AppViewModel: ObservableObject {
     /// 不反复打专题/K线接口（限频、省电，也避免把公开接口打到限流）。
     func refresh(quotesOnly: Bool = false) async {
         guard allowsNetwork else { return }
+        guard !refreshingQuotes else { return }
+        refreshingQuotes = true
+        defer { refreshingQuotes = false }
         // 报价范围：自选 + 持仓 + 价格提醒的股票（后两者不在自选也要有现价/能触发）
         var universe = watchlist
         for h in holdings where !universe.contains(where: { $0.id == h.id }) {
@@ -760,9 +740,12 @@ final class AppViewModel: ObservableObject {
     // MARK: 备份导出 / 导入恢复
 
     func makeBackup(theme: String) -> BackupPayload {
-        BackupPayload(version: 2, watchlist: watchlist, accounts: accounts,
+        var snapshot = ledger?.state
+        snapshot?.appearance = UserDefaults.standard.string(forKey: "appAppearanceGPT")
+        snapshot?.accent = UserDefaults.standard.string(forKey: "appAccentGPT")
+        return BackupPayload(version: 2, watchlist: watchlist, accounts: accounts,
                       reminders: reminders, theme: theme,
-                      holdings: holdings, priceAlerts: priceAlerts, hkLotSizes: hkLotSizes, ledger: ledger?.state)
+                      holdings: holdings, priceAlerts: priceAlerts, hkLotSizes: hkLotSizes, ledger: snapshot)
     }
 
     /// 导入前先把当前数据另存一份，导入错了还能找回来
@@ -927,6 +910,8 @@ extension AppTheme {
 
 struct SpaceCard<Content: View>: View {
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     var goldBorder = false
     @ViewBuilder var content: Content
     var body: some View {
@@ -944,6 +929,8 @@ struct SpaceCard<Content: View>: View {
 
 struct CardTitle: View {
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     let title: String
     var sub: String? = nil
     var trailing: String? = nil
@@ -972,6 +959,8 @@ struct CardTitle: View {
 /// GPT稿图标行：左图标｜竖分隔｜一句结论＋一行次级说明｜›，行高≥64，不套盒子
 struct IconRow: View {
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     let icon: String
     let title: String
     var sub: String? = nil
@@ -1022,6 +1011,8 @@ struct IconRow: View {
 /// 涨跌胶囊（稿面：浅红/浅绿底＋带正负号）
 struct ChangePill: View {
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     let pct: Double
     var body: some View {
         let t = AppTheme.current(raw)
@@ -1036,6 +1027,8 @@ struct ChangePill: View {
 
 struct Disclaimer: View {
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     var body: some View {
         Text("本人研究试用、延迟数据，许可未确认/未获书面授权，不声称已授权。仅供研究学习，不构成投资建议；不连真实账户、不自动下单，非实时逐笔。")
             .font(UIStyle.metaFont).lineSpacing(4)
@@ -1046,6 +1039,8 @@ struct Disclaimer: View {
 
 struct PageScroll<Content: View>: View {
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
@@ -1064,6 +1059,8 @@ struct PageScroll<Content: View>: View {
 struct ContentView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var tab = 0
     var body: some View {
         let theme = AppTheme.current(raw)
@@ -1076,7 +1073,7 @@ struct ContentView: View {
                 .badge(vm.reminders.filter { !$0.read }.count)
         }
         .tint(theme.accent)
-        .preferredColorScheme(theme.scheme)
+        .preferredColorScheme(UserDefaults.standard.string(forKey: "appAppearanceGPT") == "system" ? nil : theme.scheme)
     }
 }
 
@@ -1085,6 +1082,8 @@ struct ContentView: View {
 struct HomeView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @Binding var tab: Int
     @State private var showDigestDetail = false
     @State private var refreshing = false
@@ -1113,6 +1112,7 @@ struct HomeView: View {
                     }
                     Text("来源时间 \(DataFreshness.timeText(vm.quoteTime)) · 最近抓取 \(DataFreshness.timeText(vm.updatedAt))")
                         .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                    if vm.refreshingQuotes && vm.quotes.isEmpty { LoadingCards() }
                 }
                 .padding(.top, 4)
 
@@ -1130,7 +1130,7 @@ struct HomeView: View {
                             }.buttonStyle(.plain)
                         }
                         if headlines.isEmpty {
-                            IconRow(icon: "checkmark.circle", title: "今天没有待处理事项",
+                            IconRow(icon: vm.refreshingQuotes ? "clock" : "checkmark.circle", title: vm.refreshingQuotes ? "正在获取今日资料" : "今天没有待处理事项",
                                     sub: "行情截至 \(DataFreshness.timeText(vm.quoteTime))", chevron: false)
                         }
                     }
@@ -1209,9 +1209,9 @@ struct HomeView: View {
                                 sub: "去模拟页新建一个跑几周", chevron: false)
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                            Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
-                                .font(UIStyle.keyNumberFont)
+                            Text("各账户独立币种估值").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                            Text("人民币与港币分别列示，不合并相加")
+                                .font(UIStyle.bodySemibold)
                             Text("绩效待建立基线；校准前区间不可比")
                                 .font(UIStyle.bodySemibold).foregroundStyle(t.changeColor(pnl))
                         }
@@ -1235,7 +1235,7 @@ struct HomeView: View {
                                         }
                                         Spacer(minLength: 8)
                                         VStack(alignment: .trailing, spacing: 2) {
-                                            Text(moneyText(v)).font(.system(size: 17, weight: .semibold).monospacedDigit())
+                                            Text(vm.accountMoney(v, account: a)).font(.system(size: 17, weight: .semibold).monospacedDigit())
                                             Text("绩效待建立基线；校准前区间不可比")
                                                 .font(UIStyle.secondaryFont).foregroundStyle(t.changeColor(p))
                                         }
@@ -1272,6 +1272,7 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await vm.refresh() }
             .task {
+                guard vm.allowsNetwork else { return }
                 await vm.refresh()
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 60_000_000_000)
@@ -1343,6 +1344,8 @@ struct HomeView: View {
 struct SignalRow: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     let sig: SignalItem
     @State private var expanded = false
     var body: some View {
@@ -1392,6 +1395,8 @@ struct SignalRow: View {
 struct PnlBoard: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     var showTotal = true
     var body: some View {
         let t = AppTheme.current(raw)
@@ -1440,6 +1445,8 @@ struct PnlBoard: View {
 struct QuoteRow: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     let stock: StockRef
     var body: some View {
         let t = AppTheme.current(raw)
@@ -1481,6 +1488,8 @@ struct QuoteRow: View {
 struct WatchlistView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var newCode = ""
     @State private var showImport = false
     @State private var addNote = ""
@@ -1601,12 +1610,15 @@ struct WatchlistView: View {
 struct BacktestView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var stock: StockRef = .infer(code: "510300")
     @State private var strategy: Strategy = .dualMA
     @State private var snapshot: BacktestPageSnapshot? = nil
     @State private var showResult = false
     @State private var result: BacktestResult? = nil
     @State private var rolling: RollingOOSResult? = nil
+    @State private var historyLimit = 750
     @State private var busy = false
     @State private var note = ""
     var body: some View {
@@ -1628,6 +1640,19 @@ struct BacktestView: View {
                         ForEach(Strategy.allCases) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.menu).tint(t.accent)
                     Text(strategy.plain).font(.subheadline).foregroundStyle(t.dim)
+                    Divider().overlay(t.border)
+                    Text("回测区间与资金口径").font(.headline)
+                    Picker("历史区间", selection: $historyLimit) {
+                        Text("近1年（最多250日）").tag(250)
+                        Text("近2年（最多500日）").tag(500)
+                        Text("近3年（最多750日）").tag(750)
+                    }.pickerStyle(.menu)
+                    Text("实际交易日以返回数据为准；按净值起点1计算，不模拟整手数量和现金账户。")
+                        .font(.caption).foregroundStyle(t.dim)
+                    DisclosureGroup("费用与高级假设") {
+                        Text(stock.market == .hk ? Backtester.feeNoteHK : Backtester.feeNote)
+                            .font(.caption).foregroundStyle(t.dim)
+                    }
                     if stock.market == .hk {
                         Text(Backtester.feeNoteHK).font(.caption).foregroundStyle(Color.warningGPT)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1662,17 +1687,23 @@ struct BacktestView: View {
         guard vm.allowsNetwork else { note = "隔离测试不请求行情；请在真实数据可用时运行"; return }
         let selectedStock = stock
         let selectedStrategy = strategy
+        let selectedLimit = historyLimit
         busy = true; note = ""
         defer { busy = false }
         do {
-            let lines = try await QuoteService.klines(for: selectedStock)
+            let lines = try await QuoteService.klines(for: selectedStock, limit: selectedLimit)
             result = Backtester.run(closes: lines.map(\.close),
                                     dates: lines.map(\.date), strategy: selectedStrategy,
                                     feeRate: selectedStock.market == .hk ? Backtester.feeRateHK : 0.0015)
             rolling = selectedStrategy == .dualMA ? RollingOutOfSample.dualMAWalkForward(
                 closes: lines.map(\.close), dates: lines.map(\.date),
                 feeRate: selectedStock.market == .hk ? Backtester.feeRateHK : 0.0015) : nil
-            if let result { snapshot = BacktestPageSnapshot(stock: selectedStock, strategy: selectedStrategy, result: result, rolling: rolling, fetchedAt: Date()); showResult = true }
+            if let result {
+                let first = lines.first?.close ?? 0
+                let benchmark = first > 0 ? lines.map { $0.close / first } : []
+                snapshot = BacktestPageSnapshot(stock: selectedStock, strategy: selectedStrategy, result: result, rolling: rolling, fetchedAt: Date(), benchmarkEquity: benchmark)
+                showResult = true
+            }
             if result == nil { note = "数据不足（不足70个交易日），回测暂不支持这只，换一只试试" }
         } catch {
             // 失败卡内提示可重试，不清空：有旧结果保留并标注是上次的
@@ -1688,6 +1719,8 @@ struct BacktestView: View {
 struct PaperView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var tradeStock: StockRef? = nil
     @State private var showNew = false
     @State private var pendingDeleteAccount: PaperAccount? = nil
@@ -1929,6 +1962,8 @@ struct PaperView: View {
 struct TradeReviewCard: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var expanded = false
     var body: some View {
         let t = AppTheme.current(raw)
@@ -2025,6 +2060,8 @@ struct TradeSheet: View {
 struct MoreView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var path: [String] = []
     var body: some View {
         let t = AppTheme.current(raw)
@@ -2089,6 +2126,8 @@ struct NewsView: View {
 struct IntlView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     var body: some View {
         let t = AppTheme.current(raw)
         PageScroll {
@@ -2124,6 +2163,8 @@ struct IntlView: View {
 struct FlashNewsView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     var body: some View {
         let t = AppTheme.current(raw)
         PageScroll {
@@ -2153,6 +2194,8 @@ struct FlashNewsView: View {
 struct AnnouncementsView: View {
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
+    @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var items: [(stock: StockRef, item: NewsItem)] = []
     @State private var note: String? = nil
     @State private var loading = false
