@@ -73,11 +73,18 @@ struct AccountStatePackage: Codable {
                   value.baselineAt != nil else { throw StateError.invalid }
         }
         for account in accounts {
+            guard account.positions.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) }) else { throw StateError.invalid }
             guard account.trades.allSatisfy({ $0.price.isFinite && $0.amount.isFinite && $0.fee.isFinite && $0.cashAfter.isFinite }) else { throw StateError.invalid }
             if let value = safety[account.id], value.migration == .confirmed, let market = value.market {
                 guard account.positions.allSatisfy({ $0.market == market }),
-                      account.trades.allSatisfy({ $0.market == nil || $0.market == market }) else { throw StateError.invalid }
+                      account.trades.allSatisfy({ ($0.market == nil || $0.market == market) && StockCodeParser.isValid(code: $0.code, market: market) }) else { throw StateError.invalid }
             }
+        }
+        guard holdings.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) && $0.shares > 0 && $0.cost.isFinite && $0.cost > 0 }),
+              priceAlerts.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) && $0.targetPrice.isFinite && $0.targetPrice > 0 }) else { throw StateError.invalid }
+        for lot in lots.values {
+            if lot.source == .userConfirmed && lot.confirmedAt == nil { throw StateError.invalid }
+            if lot.source == .officialVerified && (lot.verifiedAt == nil || lot.sourceURL?.isEmpty != false) { throw StateError.invalid }
         }
     }
 }

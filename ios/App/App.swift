@@ -267,7 +267,7 @@ final class AppViewModel: ObservableObject {
         commitLedger { state in
             guard let account = state.accounts.first(where: { $0.id == id }),
                   account.positions.allSatisfy({ $0.market == market }),
-                  account.trades.allSatisfy({ $0.market == nil || $0.market == market }) else { throw StateError.invalid }
+                  account.trades.allSatisfy({ ($0.market == nil || $0.market == market) && StockCodeParser.isValid(code: $0.code, market: market) }) else { throw StateError.invalid }
             var safety = state.safety[id] ?? AccountSafetyState()
             safety.market = market; safety.currency = market.currencyCode
             safety.migration = .confirmed
