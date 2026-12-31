@@ -671,8 +671,9 @@ struct RemindersView: View {
                 }
                 if vm.reminders.contains(where: { !$0.read }) {
                     Button("全部标为已读") {
-                        for i in vm.reminders.indices { vm.reminders[i].read = true }
-                        Store.save("reminders", vm.reminders)
+                        _ = vm.commitLedger { state in
+                            for i in state.reminders.indices { state.reminders[i].read = true }
+                        }
                     }
                 }
             }
@@ -691,6 +692,8 @@ struct BackupView: View {
     @State private var exportURL: URL? = nil
     @State private var showImporter = false
     @State private var pending: BackupPayload? = nil
+    @State private var restorePlan: LedgerRestorePlan? = nil
+    @State private var restoreMode = "replace"
     @State private var msg = ""
     @State private var preImport: BackupPayload? = Store.load("backupBeforeImport", nil)
     @State private var confirmRestorePre = false
@@ -710,9 +713,13 @@ struct BackupView: View {
                     }
                 }
                 Divider()
+                Picker("恢复方式", selection: $restoreMode) {
+                    Text("覆盖（保留安全边界）").tag("replace")
+                    Text("合并（同ID冲突拒绝）").tag("merge")
+                }
                 Button("导入备份文件…") { showImporter = true }
                     .font(.body.bold())
-                Text("导入会覆盖现在的自选、模拟账、持仓、价格提醒、港股每手确认和提醒（旧备份没有持仓/价格提醒/每手字段，导入后为空、港股按未确认暂停）。导入前会先预览内容、等你确认，并自动另存一份导入前的数据（下面可恢复）。")
+                Text("导入会覆盖现在的自选、模拟账、持仓、价格提醒、港股每手确认和提醒（旧备份没有持仓/价格提醒/每手字段，导入后为空、港股按未确认暂停）。导入前会先预览内容、等你确认，；请先导出当前备份再恢复。")
                     .font(.caption).foregroundStyle(.secondary)
                 if let pre = preImport {
                     Button("恢复导入前的数据（\(pre.accounts.count) 户 · \(pre.watchlist.count) 只自选）") {
@@ -733,37 +740,35 @@ struct BackupView: View {
             Button("取消", role: .cancel) {}
             Button("确认恢复", role: .destructive) {
                 if let pre = preImport {
-                    vm.applyBackup(pre)
+                    let restored = vm.applyBackup(pre)
                     preImport = Store.load("backupBeforeImport", nil)
-                    msg = "已恢复导入前的数据：自选 \(pre.watchlist.count) 只、模拟账户 \(pre.accounts.count) 户。正在刷新行情。"
-                    Task { await vm.refresh() }
+                    msg = restored ? "恢复完成，安全暂停保留" : (vm.ledgerError ?? "未恢复")
                 }
             }
         } message: {
-            Text("会覆盖现在的自选、模拟账、持仓、价格提醒和提醒；恢复前当前数据也会另存一份。")
+            Text("会覆盖现在的自选、模拟账、持仓、价格提醒和提醒；请先导出当前备份。")
         }
         .alert("确认导入这份备份？",
                isPresented: Binding(get: { pending != nil },
                                     set: { if !$0 { pending = nil } })) {
-            Button("取消", role: .cancel) { pending = nil }
-            Button("确认覆盖导入", role: .destructive) {
-                if let p = pending {
-                    vm.applyBackup(p)
-                    preImport = Store.load("backupBeforeImport", nil)
-                    msg = "导入完成：自选 \(p.watchlist.count) 只、模拟账户 \(p.accounts.count) 户。正在刷新行情。"
-                    Task { await vm.refresh() }
+            Button("取消", role: .cancel) { pending = nil; restorePlan = nil }
+            Button("确认按所选方式恢复", role: .destructive) {
+                if let plan = restorePlan {
+                    msg = vm.confirmRestore(plan) ? "恢复完成；安全暂停保留，不补过去成交" : (vm.ledgerError ?? "未恢复")
                 }
+                restorePlan = nil
                 pending = nil
             }
         } message: {
             if let p = pending {
-                Text("备份版本 v\(p.version)，导出于 \(p.exportedAt.formatted())。含自选 \(p.watchlist.count) 只、模拟账户 \(p.accounts.count) 户、持仓 \(p.holdings?.count ?? 0) 只、价格提醒 \(p.priceAlerts?.count ?? 0) 条、港股每手已确认 \(p.hkLotSizes?.count ?? 0) 只\(p.hkLotSizes == nil ? "（旧备份无此字段，港股按未确认暂停）" : "")、提醒 \(p.reminders.count) 条。导入会覆盖当前数据。")
+                Text("备份版本 v\(p.version)，导出于 \(p.exportedAt.formatted())。含自选 \(p.watchlist.count) 只、模拟账户 \(p.accounts.count) 户、持仓 \(p.holdings?.count ?? 0) 只、价格提醒 \(p.priceAlerts?.count ?? 0) 条、港股每手已确认 \(p.hkLotSizes?.count ?? 0) 只\(p.hkLotSizes == nil ? "（旧备份无此字段，港股按未确认暂停）" : "")、提醒 \(p.reminders.count) 条。将按所选方式恢复，同ID合并冲突会拒绝；已知安全边界保留。")
             }
         }
     }
 
     private func makeExport() {
         let payload = vm.makeBackup(theme: raw)
+        if let problem = AppViewModel.backupProblem(payload) { msg = "未导出：\(problem)"; return }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         enc.dateEncodingStrategy = .iso8601
@@ -803,7 +808,10 @@ struct BackupView: View {
             msg = problem
             return
         }
-        pending = payload
+        do {
+            restorePlan = try vm.previewRestore(payload, mode: restoreMode)
+            pending = payload
+        } catch { msg = "未恢复，预览失败或同ID冲突：\(error.localizedDescription)" }
     }
 }
 

@@ -309,7 +309,7 @@ struct PaperAccount: Codable, Identifiable {
     // 旧版本地数据没有 trades 字段，解码时给空数组，覆盖安装不丢账
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         cash = try c.decode(Double.self, forKey: .cash)
         principal = try c.decode(Double.self, forKey: .principal)
@@ -352,7 +352,7 @@ struct PriceAlert: Codable, Identifiable {
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        id = try c.decode(UUID.self, forKey: .id)
         code = try c.decode(String.self, forKey: .code)
         name = try c.decode(String.self, forKey: .name)
         market = try c.decodeIfPresent(StockMarket.self, forKey: .market) ?? .a
@@ -381,6 +381,7 @@ struct BackupPayload: Codable {
     var priceAlerts: [PriceAlert]? = nil
     /// 已确认港股每手股数（键 HK:00700）；旧备份无此字段=nil，全部按未确认处理
     var hkLotSizes: [String: Int]? = nil
+    var ledger: AccountStatePackage? = nil
 }
 
 struct NewsItem: Identifiable {

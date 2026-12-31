@@ -171,10 +171,10 @@ enum DataFreshness {
 
 @MainActor
 final class AppViewModel: ObservableObject {
-    @Published var watchlist: [StockRef] = Store.load("watchlist", [
-        StockRef.infer(code: "510300"), StockRef.infer(code: "600519"), StockRef.infer(code: "000001")])
-    @Published var accounts: [PaperAccount] = Store.load("accounts", [
-        PaperAccount(name: "我的模拟账户", cash: 100_000, principal: 100_000)])
+    @Published var watchlist: [StockRef] = [
+        StockRef.infer(code: "510300"), StockRef.infer(code: "600519"), StockRef.infer(code: "000001")]
+    @Published var accounts: [PaperAccount] = [
+        PaperAccount(name: "我的模拟账户", cash: 100_000, principal: 100_000)]
     @Published var quotes: [String: Quote] = [:]
     @Published var indices: [Quote] = []
     @Published var news: [NewsItem] = []
@@ -185,11 +185,11 @@ final class AppViewModel: ObservableObject {
     @Published var errorText: String? = nil
     @Published var marketNote: String = ""
     @Published var signals: [SignalItem] = []
-    @Published var reminders: [ReminderItem] = Store.load("reminders", [])
-    @Published var holdings: [Position] = Store.load("holdings", [])  // 真实持仓导入（本地记账）
-    @Published var priceAlerts: [PriceAlert] = Store.load("priceAlerts", [])
+    @Published var reminders: [ReminderItem] = []
+    @Published var holdings: [Position] = []  // 真实持仓导入（本地记账）
+    @Published var priceAlerts: [PriceAlert] = []
     /// 已确认港股每手股数（键 HK:00700）；没有=未确认，暂停该股模拟成交
-    @Published var hkLotSizes: [String: Int] = Store.load("hkLotSizes", [String: Int]())
+    @Published var hkLotSizes: [String: Int] = [:]
     @Published var priceAlertLastCheckedAt: Date? = nil
     @Published var boardsTop: [BoardItem] = []
     @Published var boardsBottom: [BoardItem] = []
@@ -211,12 +211,86 @@ final class AppViewModel: ObservableObject {
         Store.load("lastTrendBias", [String: String]())
     @Published var moreRoute: String? = nil   // 首页提醒直达更多子页
 
-    func save() {
-        Store.save("watchlist", watchlist)
-        Store.save("accounts", accounts)
-        Store.save("holdings", holdings)
-        Store.save("priceAlerts", priceAlerts)
-        Store.save("hkLotSizes", hkLotSizes)
+    var ledger: LedgerSession?
+    @Published var accountSafety: [UUID: AccountSafetyState] = [:]
+    @Published var ledgerError: String? = nil
+
+    init(stateURL: URL? = nil, defaults: UserDefaults = .standard) {
+        let url = stateURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("GuPiao/private-ledger-v2.json")
+        do {
+            let session = try LedgerSession(url: url, defaults: defaults, initialAccounts: accounts)
+            ledger = session
+            publishLedger(session.state)
+        } catch {
+            accounts = []
+            ledgerError = "账目只读：原数据已保留，迁移/读取失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func publishLedger(_ state: AccountStatePackage) {
+        accounts = state.accounts; accountSafety = state.safety
+        priceAlertLastCheckedAt = state.priceAlertLastCheckedAt
+        if let theme = state.theme { UserDefaults.standard.set(theme, forKey: "appThemeGPT") }
+        watchlist = state.watchlist; holdings = state.holdings
+        reminders = state.reminders; priceAlerts = state.priceAlerts
+        hkLotSizes = state.lots.filter { $0.value.source != .legacyUnreviewed }
+            .mapValues(\.shares)
+    }
+
+    @discardableResult
+    func commitLedger(requestID: String = UUID().uuidString,
+                      change: (inout AccountStatePackage) throws -> Void) -> Bool {
+        guard let ledger else { ledgerError = "账目存储不可写；原数据保留"; return false }
+        do {
+            try ledger.commit(expected: ledger.state.revision, requestID: requestID, change: change)
+            publishLedger(ledger.state)
+            ledgerError = nil
+            return true
+        } catch {
+            publishLedger(ledger.state)
+            ledgerError = "未写入，账目已保留：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    @discardableResult
+    func save() -> Bool {
+        let w = watchlist, h = holdings, alerts = priceAlerts, notes = reminders
+        return commitLedger { state in
+            state.watchlist = w; state.holdings = h
+            state.priceAlerts = alerts; state.reminders = notes
+        }
+    }
+
+    func confirmAccount(_ id: UUID, market: StockMarket) -> Bool {
+        commitLedger { state in
+            guard let account = state.accounts.first(where: { $0.id == id }),
+                  account.positions.allSatisfy({ $0.market == market }),
+                  account.trades.allSatisfy({ $0.market == nil || $0.market == market }) else { throw StateError.invalid }
+            var safety = state.safety[id] ?? AccountSafetyState()
+            safety.market = market; safety.currency = market.currencyCode
+            safety.migration = .confirmed
+            if safety.pauseReason == "旧账待核对" { safety.pauseReason = nil }
+            safety.baselineAt = safety.baselineAt ?? Date()
+            state.safety[id] = safety
+            state.audit.append("账户市场币种用户确认：\(id) \(market.currencyCode)")
+        }
+    }
+
+    func createAccount(name: String) {
+        _ = commitLedger { state in
+            let account = PaperAccount(name: name, cash: 100000, principal: 100000)
+            state.accounts.append(account)
+            state.safety[account.id] = AccountSafetyState(baselineAt: Date())
+        }
+    }
+    func deleteAccount(_ id: UUID) {
+        _ = commitLedger { state in
+            state.archivedSafety[id] = state.safety[id]
+            state.accounts.removeAll { $0.id == id }; state.safety.removeValue(forKey: id)
+            state.audit.append("用户删除账户：\(id)")
+        }
     }
     func confirmedLotSize(for stock: StockRef) -> Int? {
         guard stock.market == .hk, let n = hkLotSizes[stock.id], n > 0 else { return nil }
@@ -230,13 +304,14 @@ final class AppViewModel: ObservableObject {
     @discardableResult
     func confirmLotSize(stock: StockRef, shares: Int?) -> String {
         guard stock.market == .hk else { return "A股固定100股一手，不用确认" }
-        if let shares {
-            guard shares > 0, shares <= 1_000_000 else { return "每手股数填1到1000000之间的整数" }
-            hkLotSizes[stock.id] = shares; save()
-            return "已确认\(stock.name)（\(stock.displayCode)）每手\(shares)股，之后模拟按此成交"
+        if let shares, shares <= 0 || shares > 1000000 { return "每手股数无效" }
+        let ok = commitLedger { state in
+            if let shares {
+                state.lots[stock.id] = LotConfirmationState(shares: shares, source: .userConfirmed, confirmedAt: Date())
+            } else { state.lots.removeValue(forKey: stock.id) }
+            state.audit.append("每手用户确认/撤销：\(stock.id)")
         }
-        hkLotSizes.removeValue(forKey: stock.id); save()
-        return "已清除确认，\(stock.name)（\(stock.displayCode)）模拟成交重新暂停"
+        return ok ? (shares == nil ? "已清除确认，模拟成交重新暂停" : "已确认每手\(shares!)股") : (ledgerError ?? "未保存")
     }
 
     /// 持仓导入落库（用户已逐只核对勾选确认）：重复股票更新股数/成本
@@ -255,38 +330,47 @@ final class AppViewModel: ObservableObject {
     /// 过期/冲突/时间未知/缓存不触发也不重新布防；触发进提醒中心且不重复。
     func evaluatePriceAlerts(now: Date = Date()) {
         // 仅App前台刷新/检查时评估；后台不保证提醒。每次检查都记时间与原因。
-        priceAlertLastCheckedAt = now
+        // Check timestamp is published only after the atomic alert package is written.
+        var nextAlerts = priceAlerts
+        var nextNotes = reminders
         var changed = false
-        for i in priceAlerts.indices {
-            var alert = priceAlerts[i]
+        for i in nextAlerts.indices {
+            var alert = nextAlerts[i]
             guard alert.enabled else { continue }
             alert.lastCheckedAt = now
             if let exp = alert.expiresAt, exp <= now {
                 alert.enabled = false
                 alert.stateNote = "规则到期：已到设定的到期时间，提醒自动结束；需要的话重新新建"
-                priceAlerts[i] = alert; changed = true; continue
+                nextAlerts[i] = alert; changed = true; continue
             }
             guard let q = quotes[alert.stockId] else {
                 alert.stateNote = "数据异常暂停：没拉到行情，本次没检查成；行情恢复后下次前台刷新再查，不用重建规则"
-                priceAlerts[i] = alert; changed = true; continue
+                nextAlerts[i] = alert; changed = true; continue
             }
             if !DataFreshness.canTrigger(q, now: now) {
                 alert.stateNote = "数据异常暂停：行情不可触发（\(DataFreshness.triggerProblem(q, now: now) ?? q.crossNote)），本次不提醒；行情恢复后下次前台刷新再查，不用重建规则"
-                priceAlerts[i] = alert; changed = true; continue
+                nextAlerts[i] = alert; changed = true; continue
             }
             let result = PriceAlertEngine.evaluate(
                 alert: alert, price: q.price, freshAndTrusted: true)
             alert = result.alert
             alert.lastCheckedAt = now
             alert.stateNote = PriceAlertEngine.stateNote(alert: alert, price: q.price)
-            priceAlerts[i] = alert; changed = true
+            nextAlerts[i] = alert; changed = true
             if result.triggered {
-                addReminder(
-                    PriceAlertEngine.reminderText(alert: alert, price: q.price),
-                    dedupKey: "price-alert:\(alert.id.uuidString):\(alert.triggerCount)")
+                let text = PriceAlertEngine.reminderText(alert: alert, price: q.price)
+                let key = "price-alert:\(alert.id.uuidString):\(alert.triggerCount)"
+                let date = QuoteService.beijingDayString(format: "yyyy-MM-dd")
+                if ReminderDedup.shouldAdd(existing: nextNotes, text: text, date: date, dedupKey: key) {
+                    nextNotes.insert(ReminderItem(text: text, date: date, dedupKey: key), at: 0)
+                }
             }
         }
-        if changed { save() }
+        if changed { _ = commitLedger { state in
+            state.priceAlerts = nextAlerts; state.reminders = Array(nextNotes.prefix(50))
+            state.priceAlertLastCheckedAt = now
+            state.reminderDedupKeys.formUnion(nextNotes.compactMap(\.dedupKey))
+        } }
     }
 
     /// 数据状态一句话：实际来源、数据截至、抓取时间、是否过期
@@ -519,11 +603,14 @@ final class AppViewModel: ObservableObject {
     /// 不带 key 的按同文同日去重（原口径）。
     func addReminder(_ text: String, dedupKey: String? = nil) {
         let today = QuoteService.beijingDayString(format: "yyyy-MM-dd")
+        if let dedupKey, ledger?.state.reminderDedupKeys.contains(dedupKey) == true { return }
         guard ReminderDedup.shouldAdd(existing: reminders, text: text,
                                       date: today, dedupKey: dedupKey) else { return }
-        reminders.insert(ReminderItem(text: text, date: today, dedupKey: dedupKey), at: 0)
-        reminders = Array(reminders.prefix(50))
-        Store.save("reminders", reminders)
+        _ = commitLedger { state in
+            state.reminders.insert(ReminderItem(text: text, date: today, dedupKey: dedupKey), at: 0)
+            state.reminders = Array(state.reminders.prefix(50))
+            if let dedupKey { state.reminderDedupKeys.insert(dedupKey) }
+        }
     }
 
     func accountValue(_ a: PaperAccount) -> Double {
@@ -547,9 +634,18 @@ final class AppViewModel: ObservableObject {
     /// 模拟买卖：A股100股一手；港股每手未确认前暂停成交并进提醒（不按100股冒充），
     /// 确认后按确认值成交，港币计价、费用分项逐笔计。逐笔扣费留账。
     /// 这只行情滞后>3分钟/双源冲突/停牌/缓存时不成交（第三源诊断与谁一致都不放行）；每笔留账含来源可追溯。
-    func trade(accountId: UUID, stock: StockRef, lots: Int, buy: Bool, now: Date = Date()) -> String {
+    func trade(accountId: UUID, stock: StockRef, lots: Int, buy: Bool, now: Date = Date(), requestID: String = UUID().uuidString) -> String {
+        guard let ledger else { return "账目只读，暂停模拟成交" }
+        if ledger.state.processedRequestIDs.contains(requestID) { return "此请求已处理，不重复成交" }
+        guard let safety = accountSafety[accountId], safety.canTrade, safety.market == stock.market else { return "账户市场币种待核对或安全暂停，不可成交" }
+        if let after = safety.resumeAfter, now < after { return "尚未到恢复基线，暂停模拟成交" }
+        var nextAccounts = accounts
         guard let quote = quotes[stock.id], quote.price > 0 else { return "先刷新行情" }
         if !DataFreshness.canTrigger(quote, now: now) {
+            _ = commitLedger { state in
+                state.safety[accountId]?.pauseReason = "行情异常：\(stock.id)"
+                state.safety[accountId]?.pausedAt = state.safety[accountId]?.pausedAt ?? now
+            }
             return "行情不可触发（\(DataFreshness.triggerProblem(quote, now: now) ?? "已过期")，截至 \(DataFreshness.timeText(quote.quoteTime))），暂停模拟成交，先刷新行情"
         }
         if let pause = lotPauseReason(for: stock) {
@@ -557,39 +653,45 @@ final class AppViewModel: ObservableObject {
                         dedupKey: "hk-lot-unconfirmed:\(stock.id):\(QuoteService.beijingDayString(format: "yyyy-MM-dd"))")
             return pause
         }
+        if !buy && stock.market == .a {
+            guard !ledger.state.unknownAcquisition.contains("\(accountId)|\(stock.id)") else { return "导入买入日期未知，暂停卖出" }
+            guard accounts.first(where: { $0.id == accountId })?.trades.contains(where: {
+                $0.code == stock.code && $0.side.contains("买") && now.timeIntervalSince($0.createdAt) >= 86400
+            }) == true else { return "买入日期未知或尚不能证明T+1资格，暂停卖出" }
+        }
         let price = quote.price
-        guard let i = accounts.firstIndex(where: { $0.id == accountId }) else { return "账户不存在" }
+        guard let i = nextAccounts.firstIndex(where: { $0.id == accountId }) else { return "账户不存在" }
         // 防重复点按/重试重复成交：3秒内同一笔直接拦下
         let key = "\(accountId)|\(stock.id)|\(lots)|\(buy)"
-        if key == lastTradeKey, let at = lastTradeAt, Date().timeIntervalSince(at) < 3 {
+        if let at = ledger.state.recentTradeAt[key], now.timeIntervalSince(at) < 3 {
             return "刚成交过同一笔，避免重复扣费，已拦下"
         }
         let shares = lots * (confirmedLotSize(for: stock) ?? MarketRules.lotSize(market: stock.market))
         let amount = Double(shares) * price
         let fee = Self.tradeFee(amount: amount, buy: buy, stock: stock)
         if buy {
-            guard accounts[i].cash >= amount + fee else { return "现金不够" }
-            accounts[i].cash -= amount + fee
-            if let j = accounts[i].positions.firstIndex(where: { $0.id == stock.id }) {
-                let p = accounts[i].positions[j]
+            guard nextAccounts[i].cash >= amount + fee else { return "现金不够" }
+            nextAccounts[i].cash -= amount + fee
+            if let j = nextAccounts[i].positions.firstIndex(where: { $0.id == stock.id }) {
+                let p = nextAccounts[i].positions[j]
                 let total = p.shares + shares
-                accounts[i].positions[j].cost = (p.cost * Double(p.shares) + amount) / Double(total)
-                accounts[i].positions[j].shares = total
+                nextAccounts[i].positions[j].cost = (p.cost * Double(p.shares) + amount) / Double(total)
+                nextAccounts[i].positions[j].shares = total
             } else {
-                accounts[i].positions.append(Position(code: stock.code, name: stock.name, shares: shares, cost: price, market: stock.market))
+                nextAccounts[i].positions.append(Position(code: stock.code, name: stock.name, shares: shares, cost: price, market: stock.market))
             }
         } else {
-            guard let j = accounts[i].positions.firstIndex(where: { $0.id == stock.id }),
-                  accounts[i].positions[j].shares >= shares else { return "持仓不够" }
-            accounts[i].cash += amount - fee
-            accounts[i].positions[j].shares -= shares
-            if accounts[i].positions[j].shares == 0 { accounts[i].positions.remove(at: j) }
+            guard let j = nextAccounts[i].positions.firstIndex(where: { $0.id == stock.id }),
+                  nextAccounts[i].positions[j].shares >= shares else { return "持仓不够" }
+            nextAccounts[i].cash += amount - fee
+            nextAccounts[i].positions[j].shares -= shares
+            if nextAccounts[i].positions[j].shares == 0 { nextAccounts[i].positions.remove(at: j) }
         }
         // 留账：触发原因、采用价格、费用、行情时间、成交后现金，刷新不重复扣费
-        accounts[i].trades.insert(TradeRecord(
+        nextAccounts[i].trades.insert(TradeRecord(
             accountId: accountId, code: stock.code, name: stock.name,
             side: buy ? "买入（模拟）" : "卖出（模拟）", shares: shares,
-            price: price, amount: amount, fee: fee, cashAfter: accounts[i].cash,
+            price: price, amount: amount, fee: fee, cashAfter: nextAccounts[i].cash,
             reason: "手动模拟买卖（纸上交易，\(stock.market.displayName)·\(stock.market.currencyCode)，按延迟行情价成交，真实市场未必能以此价成交；\(MarketRules.lotNote(stock: stock, confirmedLotSize: confirmedLotSize(for: stock)))；费用\(currencyText(fee, market: stock.market))\(stock.market == .hk ? "，分项：" + MarketRules.hkFeeBreakdown(amount: amount).summary : "；" + MarketRules.feeNote(market: stock.market))）"
                 + (signals.first { $0.stock.id == stock.id }.map { "；当时信号：\($0.action)，\($0.reason)" } ?? "；当时信号未记录"),
             quoteTimeText: DataFreshness.timeText(quote.quoteTime),
@@ -597,9 +699,10 @@ final class AppViewModel: ObservableObject {
             signalAction: signals.first { $0.stock.id == stock.id }?.action,
             trendBias: trendByStock[stock.id]?.bias,
             trendText: trendByStock[stock.id]?.summaryText), at: 0)
-        accounts[i].trades = Array(accounts[i].trades.prefix(200))
-        lastTradeKey = key; lastTradeAt = Date()
-        save()
+        nextAccounts[i].trades = Array(nextAccounts[i].trades.prefix(200))
+        guard commitLedger(requestID: requestID, change: { state in
+            state.accounts = nextAccounts; state.recentTradeAt[key] = now
+        }) else { return ledgerError ?? "未成交" }
         return buy ? "已模拟买入 \(shares) 股，费用 \(currencyText(fee, market: stock.market))，已记账"
                    : "已模拟卖出 \(shares) 股，费用 \(currencyText(fee, market: stock.market))，已记账"
     }
@@ -607,39 +710,32 @@ final class AppViewModel: ObservableObject {
     // MARK: 备份导出 / 导入恢复
 
     func makeBackup(theme: String) -> BackupPayload {
-        BackupPayload(watchlist: watchlist, accounts: accounts,
+        BackupPayload(version: 2, watchlist: watchlist, accounts: accounts,
                       reminders: reminders, theme: theme,
-                      holdings: holdings, priceAlerts: priceAlerts, hkLotSizes: hkLotSizes)
+                      holdings: holdings, priceAlerts: priceAlerts, hkLotSizes: hkLotSizes, ledger: ledger?.state)
     }
 
     /// 导入前先把当前数据另存一份，导入错了还能找回来
-    func applyBackup(_ payload: BackupPayload) {
-        Store.save("backupBeforeImport", makeBackup(theme: UserDefaults.standard.string(forKey: "appThemeGPT") ?? AppTheme.light.rawValue))
-        watchlist = payload.watchlist
-        accounts = payload.accounts
-        reminders = payload.reminders
-        // 旧备份没有持仓/价格提醒字段：按空恢复（预览里已标明只数），不报错
-        holdings = payload.holdings ?? []
-        priceAlerts = payload.priceAlerts ?? []
-        // 旧备份无每手确认字段：全部按未确认，港股模拟暂停待重新确认
-        hkLotSizes = payload.hkLotSizes ?? [:]
-        if !payload.theme.isEmpty {
-            // 旧备份的「深蓝金/清爽白」是旧默认名，映射到GPT稿默认浅色，不把旧默认带回来
-            let mapped = (payload.theme == "深蓝金" || payload.theme == "清爽白")
-                ? AppTheme.light.rawValue : payload.theme
-            UserDefaults.standard.set(mapped, forKey: "appThemeGPT")
-        }
-        Store.save("reminders", reminders)
-        // 导入后旧行情/信号/专题与新自选对不上，清掉等下一次刷新，不沿用
-        quotes = [:]; signals = []; signalProblem = nil; trendByStock = [:]
-        quoteTime = nil; updatedAt = nil; quoteSourceText = ""; errorText = nil
-        quotesStale = true
-        save()
+    @discardableResult
+    func applyBackup(_ payload: BackupPayload) -> Bool {
+        do { return confirmRestore(try previewRestore(payload, mode: "replace")) }
+        catch { ledgerError = "恢复失败，未写入：\(error.localizedDescription)"; return false }
     }
 
     /// 导入前校验：版本、自选代码、账户不空/不重名。返回 nil 表示可导入。
     static func backupProblem(_ p: BackupPayload) -> String? {
-        if p.version != 1 { return "备份版本 v\(p.version) 本版还不支持，先更新App" }
+        if p.version == 2 {
+            guard let state = p.ledger else { return "v2缺少原子账目包" }
+            do { try state.validate() } catch { return "v2账目包损坏" }
+            guard Set(state.accounts.map(\.id)) == Set(p.accounts.map(\.id)) else { return "v2账户清单与账目包不一致" }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let accounts = try? encoder.encode(state.accounts),
+                  let mirror = try? encoder.encode(p.accounts), accounts == mirror else {
+                return "v2外层账户与原子账目内容不一致"
+            }
+        }
+        if p.version != 1 && p.version != 2 { return "备份版本 v\(p.version) 本版还不支持，先更新App" }
         if p.accounts.isEmpty { return "这份备份里没有模拟账户，已拒绝导入，避免把现有账户清掉" }
         if p.watchlist.contains(where: { !StockCodeParser.isValid(code: $0.code, market: $0.market) }) {
             return "这份备份里有不合法的股票代码（A股须6位、港股须5位且带市场），已拒绝导入"
@@ -1065,7 +1161,7 @@ struct HomeView: View {
                             Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                             Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
                                 .font(UIStyle.keyNumberFont)
-                            Text("累计模拟盈亏 \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
+                            Text("参考账面差额（非策略收益） \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
                                 .font(UIStyle.bodySemibold).foregroundStyle(t.changeColor(pnl))
                         }
                         Divider().overlay(t.border)
@@ -1257,7 +1353,7 @@ struct PnlBoard: View {
                     Text("总资产（参考估值）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                     Text("¥\(moneyText(total).replacingOccurrences(of: "元", with: ""))")
                         .font(UIStyle.keyNumberFont)
-                    Text("累计模拟盈亏 \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
+                    Text("参考账面差额（非策略收益） \(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
                         .font(UIStyle.bodySemibold).foregroundStyle(t.changeColor(pnl))
                 }
                 .padding(.bottom, 8)
@@ -1621,7 +1717,7 @@ struct PaperView: View {
                     }
                     Divider().overlay(t.border)
                     HStack(spacing: 12) {
-                        Text("累计模拟盈亏").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                        Text("参考账面差额（非策略收益）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                         Text("\(pnl >= 0 ? "+" : "−")¥\(moneyText(abs(pnl)).replacingOccurrences(of: "元", with: ""))（\(pctText(principal > 0 ? pnl / principal * 100 : 0))）")
                             .font(.system(size: 17, weight: .semibold).monospacedDigit())
                             .foregroundStyle(t.changeColor(pnl))
@@ -1647,11 +1743,15 @@ struct PaperView: View {
                                     : "已记 \(vm.holdings.count) 只 · 市值/浮盈亏分币种")
                     }.buttonStyle(.plain)
                 }
+                if let error = vm.ledgerError { Text(error).foregroundStyle(.red) }
                 ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
                     let v = vm.accountValue(a); let p = v - a.principal
                     SpaceCard {
                         HStack(alignment: .top) {
-                            Text("#\(i + 1) \(a.name)").font(UIStyle.sectionFont)
+                            VStack(alignment: .leading) {
+                                Text("#\(i + 1) \(a.name)").font(UIStyle.sectionFont)
+                                NavigationLink("账户币种与安全状态") { AccountSafetyReviewView(accountID: a.id) }
+                            }
                                 .fixedSize(horizontal: false, vertical: true)
                                 .layoutPriority(1)
                             Spacer(minLength: 8)
@@ -1683,7 +1783,7 @@ struct PaperView: View {
                             Spacer()
                         }
                         HStack(spacing: 12) {
-                            Text("累计模拟盈亏").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                            Text("参考账面差额（非策略收益）").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                             Text("\(p >= 0 ? "+" : "−")¥\(moneyText(abs(p)).replacingOccurrences(of: "元", with: ""))（\(pctText(a.principal > 0 ? p / a.principal * 100 : 0))）")
                                 .font(.system(size: 17, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(t.changeColor(p))
@@ -1785,9 +1885,8 @@ struct PaperView: View {
                         Button("确认新建（10万）") {
                             var n = vm.accounts.count + 1
                             while vm.accounts.contains(where: { $0.name == "模拟账户\(n)" }) { n += 1 }
-                            vm.accounts.append(PaperAccount(
-                                name: "模拟账户\(n)", cash: 100_000, principal: 100_000))
-                            vm.save(); showNew = false
+                            vm.createAccount(name: "模拟账户\(n)")
+                            showNew = false
                         }.font(.body.bold()).foregroundStyle(t.accent)
                     }
                 }
@@ -1802,7 +1901,7 @@ struct PaperView: View {
                 Button("取消", role: .cancel) { pendingDeleteAccount = nil }
                 Button("删除", role: .destructive) {
                     if let a = pendingDeleteAccount {
-                        vm.accounts.removeAll { $0.id == a.id }; vm.save()
+                        vm.deleteAccount(a.id)
                     }
                     pendingDeleteAccount = nil
                 }

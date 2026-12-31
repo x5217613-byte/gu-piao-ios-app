@@ -35,13 +35,28 @@ struct AccountStatePackage: Codable {
     var processedRequestIDs: Set<String> = []
     var reminderDedupKeys: Set<String> = []
     var audit: [String] = []
+    var watchlist: [StockRef] = []
+    var holdings: [Position] = []
+    var reminders: [ReminderItem] = []
+    var recentTradeAt: [String: Date] = [:]
+    var unknownAcquisition: Set<String> = []
+    var performanceBaselineAt: [UUID: Date] = [:]
+    var archivedSafety: [UUID: AccountSafetyState] = [:]
+    var priceAlertLastCheckedAt: Date? = nil
+    var theme: String? = nil
 
     static func legacyPreview(accounts: [PaperAccount], now: Date) -> Self {
         var safety: [UUID: AccountSafetyState] = [:]
         for account in accounts {
             safety[account.id] = AccountSafetyState(baselineAt: now)
         }
-        return Self(accounts: accounts, safety: safety)
+        var state = Self(accounts: accounts, safety: safety)
+        for account in accounts {
+            for position in account.positions {
+                state.unknownAcquisition.insert("\(account.id)|\(position.id)")
+            }
+        }
+        return state
     }
 
     func validate() throws {
@@ -57,6 +72,74 @@ struct AccountStatePackage: Codable {
             guard let market = value.market, value.currency == market.currencyCode,
                   value.baselineAt != nil else { throw StateError.invalid }
         }
+        for account in accounts {
+            guard account.trades.allSatisfy({ $0.price.isFinite && $0.amount.isFinite && $0.fee.isFinite && $0.cashAfter.isFinite }) else { throw StateError.invalid }
+            if let value = safety[account.id], value.migration == .confirmed, let market = value.market {
+                guard account.positions.allSatisfy({ $0.market == market }),
+                      account.trades.allSatisfy({ $0.market == nil || $0.market == market }) else { throw StateError.invalid }
+            }
+        }
+    }
+}
+
+/// Main-actor owner for the application's private, non-shared state file.
+/// No app extension or other process may share this URL.
+@MainActor
+final class LedgerSession {
+    private let url: URL
+    private(set) var state: AccountStatePackage
+
+    init(url: URL, defaults: UserDefaults, initialAccounts: [PaperAccount]) throws {
+        self.url = url
+        if FileManager.default.fileExists(atPath: url.path) {
+            state = try JSONDecoder().decode(AccountStatePackage.self, from: Data(contentsOf: url))
+            try state.validate()
+            return
+        }
+        let keys = ["accounts", "watchlist", "holdings", "reminders", "priceAlerts", "hkLotSizes"]
+        let raw = Dictionary(uniqueKeysWithValues: keys.compactMap { key in
+            defaults.data(forKey: key).map { (key, $0) }
+        })
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let backup = url.deletingLastPathComponent().appendingPathComponent("legacy-original.json")
+        if !FileManager.default.fileExists(atPath: backup.path) {
+            try JSONEncoder().encode(raw).write(to: backup, options: .atomic)
+        }
+        func decode<T: Decodable>(_ key: String, _ fallback: T) throws -> T {
+            guard let bytes = raw[key] else { return fallback }
+            return try JSONDecoder().decode(T.self, from: bytes)
+        }
+        let accounts = try decode("accounts", initialAccounts)
+        state = .legacyPreview(accounts: accounts, now: Date())
+        state.watchlist = try decode("watchlist", [StockRef]())
+        state.holdings = try decode("holdings", [Position]())
+        state.reminders = try decode("reminders", [ReminderItem]())
+        state.priceAlerts = try decode("priceAlerts", [PriceAlert]())
+        state.reminderDedupKeys = Set(state.reminders.compactMap(\.dedupKey))
+        let lots = try decode("hkLotSizes", [String: Int]())
+        for (key, shares) in lots {
+            state.lots[key] = LotConfirmationState(shares: shares, source: .legacyUnreviewed)
+        }
+        try state.validate()
+        let bytes = try JSONEncoder().encode(state)
+        try bytes.write(to: url, options: .atomic)
+        let reread = try JSONDecoder().decode(AccountStatePackage.self, from: Data(contentsOf: url))
+        try reread.validate()
+    }
+
+    func commit(expected: Int, requestID: String, change: (inout AccountStatePackage) throws -> Void) throws {
+        let disk = try JSONDecoder().decode(AccountStatePackage.self, from: Data(contentsOf: url))
+        try disk.validate()
+        state = disk
+        if state.processedRequestIDs.contains(requestID) { return }
+        guard state.revision == expected else { throw StateError.revisionConflict }
+        var next = state
+        try change(&next)
+        next.revision = state.revision + 1
+        next.processedRequestIDs.insert(requestID)
+        try next.validate()
+        try JSONEncoder().encode(next).write(to: url, options: .atomic)
+        state = next
     }
 }
 

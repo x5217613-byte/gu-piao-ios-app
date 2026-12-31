@@ -24,10 +24,11 @@ final class AppFixAndExtrasTests: XCTestCase {
     // MARK: 1 港股每手未确认暂停 / 确认后可成交
 
     func testHKUnconfirmedLotPausesTradeAndReminds() {
-        let vm = AppViewModel()
+        let vm = isolatedViewModel()
         let stock = hkStock()
         vm.hkLotSizes = [:]
         vm.accounts = [PaperAccount(name: "测试户", cash: 1_000_000, principal: 1_000_000)]
+        persistReviewedFixture(vm, market: .hk)
         vm.quotes = [stock.id: freshHKQuote()]
         vm.reminders = []
         let msg = vm.trade(accountId: vm.accounts[0].id, stock: stock, lots: 1, buy: true)
@@ -40,10 +41,11 @@ final class AppFixAndExtrasTests: XCTestCase {
     }
 
     func testHKConfirmedLotTradesWithConfirmedShares() {
-        let vm = AppViewModel()
+        let vm = isolatedViewModel()
         let stock = hkStock()
         vm.hkLotSizes = [:]
         vm.accounts = [PaperAccount(name: "测试户", cash: 1_000_000, principal: 1_000_000)]
+        persistReviewedFixture(vm, market: .hk)
         vm.quotes = [stock.id: freshHKQuote(price: 400)]
         XCTAssertTrue(vm.confirmLotSize(stock: stock, shares: 200).contains("每手200股"))
         let msg = vm.trade(accountId: vm.accounts[0].id, stock: stock, lots: 1, buy: true)
@@ -60,8 +62,8 @@ final class AppFixAndExtrasTests: XCTestCase {
     }
 
     func testLotSizesBackupRoundTripAndOldBackupUnconfirmed() throws {
-        let vm = AppViewModel()
-        vm.hkLotSizes = ["HK:00700": 200]
+        let vm = isolatedViewModel()
+        _ = vm.confirmLotSize(stock: hkStock(), shares: 200)
         let payload = vm.makeBackup(theme: "深蓝金")
         let data = try JSONEncoder().encode(payload)
         let back = try JSONDecoder().decode(BackupPayload.self, from: data)
@@ -141,7 +143,7 @@ final class AppFixAndExtrasTests: XCTestCase {
         XCTAssertTrue(PriceAlertEngine.foregroundNote.contains("后台"))
         XCTAssertTrue(PriceAlertEngine.foregroundNote.contains("可能不提醒"))
 
-        let vm = AppViewModel()
+        let vm = isolatedViewModel()
         let stock = hkStock()
         // 数据异常暂停：没行情
         vm.quotes = [:]

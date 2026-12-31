@@ -10,8 +10,9 @@ final class SharedQuoteGuardTests: XCTestCase {
         let q = Quote(code: stock.code, name: stock.name, price: 100, changePct: 0,
                       open: 100, high: 100, low: 100, prevClose: 100, volume: 1000,
                       quoteTime: time, fetchedAt: time, source: "腾讯+新浪")
-        let vm = AppViewModel()
+        let vm = isolatedViewModel()
         vm.accounts = [PaperAccount(name: "isolated test", cash: 100000, principal: 100000)]
+        persistReviewedFixture(vm, market: .a)
         vm.holdings = []; vm.reminders = []; vm.priceAlerts = []; vm.hkLotSizes = [:]
         vm.quotes = [stock.id: q]
         let id = vm.accounts[0].id
