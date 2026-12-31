@@ -387,7 +387,12 @@ struct LegacyStockDetailView: View {
         var rets: [Double] = []
         for i in 1..<closes.count where closes[i - 1] > 0 { rets.append(closes[i] / closes[i - 1] - 1) }
         let mean = rets.reduce(0, +) / Double(max(1, rets.count))
-        let vol = sqrt(rets.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(max(1, rets.count))) * sqrt(250) * 100
+        let squaredDeviations: [Double] = rets.map { value in
+            let delta = value - mean
+            return delta * delta
+        }
+        let variance: Double = squaredDeviations.reduce(0, +) / Double(max(1, rets.count))
+        let vol: Double = sqrt(variance) * sqrt(250.0) * 100.0
         let risk = max(10, min(90, 90 - Int(vol)))
         let v = await QuoteService.valuation(for: stock)
         let valuation: Int
