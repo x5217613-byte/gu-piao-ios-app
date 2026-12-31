@@ -51,26 +51,31 @@ enum QuoteValidation {
         return abs(a - b) <= tolerance(a, b) + 1e-9
     }
 
-    static func phase(now: Date) -> QuotePhase {
+    /// 交易时段按市场分开：A股 9:30-11:30、13:00-15:00；
+    /// 港股 9:30-12:00、13:00-16:00（均为北京时间，节假日无法离线判断按工作日近似）
+    static func phase(now: Date, market: StockMarket = .a) -> QuotePhase {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         let wd = cal.component(.weekday, from: now)   // 1=周日 … 7=周六
         guard wd >= 2 && wd <= 6 else { return .closed }
         let m = cal.component(.hour, from: now) * 60 + cal.component(.minute, from: now)
-        if (m >= 570 && m <= 690) || (m >= 780 && m <= 900) { return .trading }
-        if m > 690 && m < 780 { return .lunch }
-        if (m >= 565 && m < 570) || (m > 900 && m <= 905) { return .edge }
+        let morningEnd = market == .hk ? 720 : 690
+        let close = market == .hk ? 960 : 900
+        if (m >= 570 && m <= morningEnd) || (m >= 780 && m <= close) { return .trading }
+        if m > morningEnd && m < 780 { return .lunch }
+        if (m >= 565 && m < 570) || (m > close && m <= close + 5) { return .edge }
         return .closed
     }
 
     /// 行情时间本身的问题（不含价格/停牌等结构校验）；可靠返回 nil。
     /// 默认按展示口径（≤15分钟）；触发口径传 use: .trigger（≤3分钟）。
     static func timeProblem(quoteTime: Date?, now: Date,
-                            use: FreshnessUse = .display) -> String? {
+                            use: FreshnessUse = .display,
+                            market: StockMarket = .a) -> String? {
         guard let qt = quoteTime else { return "行情时间未知" }
         if qt.timeIntervalSince(now) > 600 { return "行情时间在未来（超过10分钟）" }
         if now.timeIntervalSince(qt) > 10 * 86400 { return "行情时间过旧（超过10天）" }
-        switch phase(now: now) {
+        switch phase(now: now, market: market) {
         case .closed:
             // 非交易时段停在最近收盘可展示；但触发只认今日行情（同空间）
             if use == .trigger && !isSameBeijingDay(qt, now) {
@@ -81,7 +86,7 @@ enum QuoteValidation {
             return isSameBeijingDay(qt, now) ? nil : "行情日期不是今天"
         case .edge:
             // 开盘前只查日期；收盘后5分钟与空间 postclose 同口径，仍按双门槛判滞后
-            if beijingMinutes(now) <= 900 {
+            if beijingMinutes(now) <= (market == .hk ? 960 : 900) {
                 return isSameBeijingDay(qt, now) ? nil : "行情日期不是今天"
             }
             if !isSameBeijingDay(qt, now) { return "行情日期不是今天" }
@@ -106,10 +111,13 @@ enum QuoteValidation {
     /// 默认按触发口径（滞后≤3分钟）；展示口径传 use: .display（≤15分钟）。
     /// 返回问题说明；nil 表示在该用途下可信（冲突与否由 merge 另判）。
     static func problem(_ q: Quote, now: Date, expectedCode: String? = nil,
-                        use: FreshnessUse = .trigger) -> String? {
+                        use: FreshnessUse = .trigger,
+                        expectedMarket: StockMarket? = nil) -> String? {
         if q.fromCache { return "缓存行情（上次数据，仅供显示，不算本次来源）" }
-        if q.code.count != 6 || !q.code.allSatisfy(\.isNumber) { return "代码异常" }
+        let wantCount = q.market == .hk ? 5 : 6
+        if q.code.count != wantCount || !q.code.allSatisfy(\.isNumber) { return "代码异常" }
         if let expectedCode, q.code != expectedCode { return "代码与自选对不上" }
+        if let expectedMarket, q.market != expectedMarket { return "市场与自选对不上" }
         if q.name.trimmingCharacters(in: .whitespaces).isEmpty { return "名称缺失" }
         if !q.price.isFinite || q.price <= 0 { return "现价缺失或异常" }
         guard let prev = q.prevClose, prev.isFinite, prev > 0 else { return "昨收缺失或异常" }
@@ -118,14 +126,14 @@ enum QuoteValidation {
         if abs(q.changePct - implied) > 0.2 { return "涨跌幅与昨收对不上" }
         guard let volume = q.volume, volume.isFinite else { return "成交量缺失，无法确认未停牌" }
         if volume <= 0 { return "停牌/无成交量" }
-        return timeProblem(quoteTime: q.quoteTime, now: now, use: use)
+        return timeProblem(quoteTime: q.quoteTime, now: now, use: use, market: q.market)
     }
 
     /// 是否可按新鲜行情展示：交易时段滞后≤15分钟（不要求可信/可触发；
     /// 双源冲突、缓存留存仍可展示为参考，但须带 crossNote 说明）。
     static func canDisplay(_ quote: Quote?, now: Date = Date()) -> Bool {
         guard let quote, quote.price.isFinite, quote.price > 0 else { return false }
-        return timeProblem(quoteTime: quote.quoteTime, now: now, use: .display) == nil
+        return timeProblem(quoteTime: quote.quoteTime, now: now, use: .display, market: quote.market) == nil
     }
 
     /// 是否可触发信号/模拟成交：合并结论可信，且此刻按触发口径复检仍通过
@@ -149,8 +157,8 @@ enum QuoteValidation {
     /// 冲突或双源都不可用时才请，且诊断结果不改变暂停结论。
     static func needsDiagnostic(tencent: Quote?, sina: Quote?,
                                 stock: StockRef, now: Date) -> Bool {
-        let tOK = tencent.map { problem($0, now: now, expectedCode: stock.code, use: .display) == nil } ?? false
-        let sOK = sina.map { problem($0, now: now, expectedCode: stock.code, use: .display) == nil } ?? false
+        let tOK = tencent.map { problem($0, now: now, expectedCode: stock.code, use: .display, expectedMarket: stock.market) == nil } ?? false
+        let sOK = sina.map { problem($0, now: now, expectedCode: stock.code, use: .display, expectedMarket: stock.market) == nil } ?? false
         if tOK && sOK, let t = tencent, let s = sina {
             return !pricesAgree(t.price, s.price)
         }
@@ -164,15 +172,15 @@ enum QuoteValidation {
     static func merge(stock: StockRef, tencent: Quote?, sina: Quote?,
                       eastmoneyDiagnostic: Quote?, now: Date) -> Quote? {
         // flatMap 后 nil 有两种来源（无数据/校验通过），用 tencent/sina 是否为 nil 区分
-        let tProblem = tencent.flatMap { problem($0, now: now, expectedCode: stock.code, use: .display) }
-        let sProblem = sina.flatMap { problem($0, now: now, expectedCode: stock.code, use: .display) }
+        let tProblem = tencent.flatMap { problem($0, now: now, expectedCode: stock.code, use: .display, expectedMarket: stock.market) }
+        let sProblem = sina.flatMap { problem($0, now: now, expectedCode: stock.code, use: .display, expectedMarket: stock.market) }
         let tOK = tencent != nil && tProblem == nil
         let sOK = sina != nil && sProblem == nil
         // 触发口径：展示可用之外，交易时段滞后还要≤3分钟
         let tTriggerOK = tOK && (tencent.map {
-            problem($0, now: now, expectedCode: stock.code, use: .trigger) == nil } ?? false)
+            problem($0, now: now, expectedCode: stock.code, use: .trigger, expectedMarket: stock.market) == nil } ?? false)
         let sTriggerOK = sOK && (sina.map {
-            problem($0, now: now, expectedCode: stock.code, use: .trigger) == nil } ?? false)
+            problem($0, now: now, expectedCode: stock.code, use: .trigger, expectedMarket: stock.market) == nil } ?? false)
         let diagnostic = diagnosticNote(eastmoneyDiagnostic, stock: stock,
                                         tencent: tencent, sina: sina, now: now)
         let displayOnly = "行情滞后超过3分钟（15分钟内可展示、不可触发），暂停信号和模拟成交"
@@ -186,13 +194,13 @@ enum QuoteValidation {
                 if s.name.count > q.name.count { q.name = s.name }
                 let triggerOK = tTriggerOK && sTriggerOK
                 return adopted(q, source: "腾讯+新浪",
-                               note: "双源一致（腾讯\(priceText(t.price)) · 新浪\(priceText(s.price))，价差在容忍\(priceText(tolerance(t.price, s.price)))元内）" + (triggerOK ? "" : "；\(displayOnly)"),
+                               note: "双源一致（腾讯\(priceText(t.price)) · 新浪\(priceText(s.price))，价差在容忍\(priceText(tolerance(t.price, s.price)))\(stock.market.currencyName)内）" + (triggerOK ? "" : "；\(displayOnly)"),
                                trusted: triggerOK)
             }
             let diff = abs(t.price - s.price)
             let newer = (t.quoteTime ?? .distantPast) >= (s.quoteTime ?? .distantPast) ? t : s
             return adopted(newer, source: "腾讯+新浪",
-                           note: "双源冲突：腾讯\(priceText(t.price))/新浪\(priceText(s.price))，价差\(priceText(diff))元超过容忍\(priceText(tolerance(t.price, s.price)))元，不取平均，显示价仅供参考，暂停信号和模拟成交\(diagnostic)",
+                           note: "双源冲突：腾讯\(priceText(t.price))/新浪\(priceText(s.price))，价差\(priceText(diff))\(stock.market.currencyName)超过容忍\(priceText(tolerance(t.price, s.price)))\(stock.market.currencyName)，不取平均，显示价仅供参考，暂停信号和模拟成交\(diagnostic)",
                            trusted: false)
         }
         if tOK, let t = tencent {
@@ -255,7 +263,7 @@ enum QuoteValidation {
     }
 
     private static func isSaneDiagnostic(_ e: Quote, stock: StockRef, now: Date) -> Bool {
-        guard !e.fromCache, e.code == stock.code,
+        guard !e.fromCache, e.code == stock.code, e.market == stock.market,
               e.price.isFinite, e.price > 0 else { return false }
         if let qt = e.quoteTime {
             if qt.timeIntervalSince(now) > 600 { return false }

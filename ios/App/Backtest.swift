@@ -53,9 +53,15 @@ struct BacktestResult {
 /// 仅研究学习，不构成投资建议，过去不代表以后。
 enum Backtester {
     static let feeNote = "口径：前复权日线，信号收盘后产生、次日计收益；每次进出扣0.15%费用近似，未模拟滑点、涨跌停和停牌无法成交。"
+    /// 港股回测每边费用率：按统一详细口径在10万港元折算约0.138%/边
+    /// （137.70/100000≈0.00138）；小额最低佣金5港元与印花税向上取整
+    /// 未逐笔模拟，小额交易实际费率会更高。
+    static let feeRateHK = 0.00138
+    static let feeNoteHK = "港股口径：前复权日线（港币，未做汇率换算），信号收盘后产生、次日计收益；港股无涨跌停、T+0，每次进出扣约0.138%费用（按统一口径折算：佣金0.025%最低5港元计至仙+印花税0.1%双边向上取整+证监会/会财局/港交所/CCASS征费各计至仙，10万港元每边137.70港元；小额最低收费与印花税取整未逐笔模拟，小额实际费率更高，各券商不同），未模拟滑点和停牌无法成交。"
     static let mcNote = "蒙特卡洛是把历史每日收益打乱重抽500次看分布，假设以后和过去长得像；不是未来盈利概率。"
 
-    static func run(closes: [Double], dates: [String] = [], strategy: Strategy) -> BacktestResult? {
+    static func run(closes: [Double], dates: [String] = [], strategy: Strategy,
+                    feeRate: Double = 0.0015) -> BacktestResult? {
         guard closes.count > 70 else { return nil }
         let signals = positionSignals(closes: closes, strategy: strategy)
         var equity = 1.0, peak = 1.0, maxDD = 0.0
@@ -67,7 +73,7 @@ enum Backtester {
             let before = equity
             let held = signals[i - 1]
             if held != (entryEquity != nil) {
-                equity *= (1 - 0.0015)
+                equity *= (1 - feeRate)
                 if held { entryEquity = equity; trades += 1 }
                 else if let e = entryEquity {
                     closed += 1

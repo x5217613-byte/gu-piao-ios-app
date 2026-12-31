@@ -1,23 +1,162 @@
 import Foundation
 
+/// 股票所属市场：A股（人民币）与港股（港币）分开标识，
+/// 代码必须带市场区分（A:510300 / HK:00700），防同号冲突。
+/// 旧备份/旧本地数据没有 market 字段时默认 A股，向后兼容不丢数据。
+enum StockMarket: String, Codable, Hashable {
+    case a = "A"
+    case hk = "HK"
+    var displayName: String { self == .hk ? "港股" : "A股" }
+    var badge: String { self == .hk ? "港股 · HKD" : "A股 · CNY" }
+    var currencyName: String { self == .hk ? "港元" : "元" }
+    var currencyCode: String { self == .hk ? "HKD" : "CNY" }
+    /// 规则一句话（界面/信号/模拟共用，港股与A股分开说清）
+    var rulesNote: String {
+        self == .hk
+            ? "港股规则：无涨跌停、T+0（当天买可当天卖）、港币计价；每手股数各股不同，拿不到确切每手时模拟按100股一手保守口径并标注，真实每手可能不同。"
+            : "A股规则：有涨跌停、T+1（当天买次日才可卖）、人民币计价，100股一手。"
+    }
+}
+
 struct StockRef: Codable, Identifiable, Hashable {
-    var code: String          // 6位代码，如 510300
+    var code: String          // A股6位（如510300）；港股5位（如00700）
     var name: String
-    var id: String { code }
-    /// 腾讯/新浪代码前缀：北交所 bj（43/83/87/92 开头），沪市 sh，深市 sz
+    var market: StockMarket = .a
+    /// 带市场唯一标识：A:510300 / HK:00700，自选/行情/持仓都用它防冲突
+    var id: String { "\(market.rawValue):\(code)" }
+    var displayCode: String { market == .hk ? "\(code).HK" : code }
+    /// 腾讯/新浪代码前缀：港股 hk；北交所 bj（43/83/87/92 开头），沪市 sh，深市 sz
     var marketPrefix: String {
+        if market == .hk { return "hk" }
         if code.hasPrefix("43") || code.hasPrefix("83") || code.hasPrefix("87") || code.hasPrefix("92") {
             return "bj"
         }
         let sh = code.hasPrefix("5") || code.hasPrefix("6") || code.hasPrefix("9")
         return sh ? "sh" : "sz"
     }
-    // 东财 secid（第三源/K线/专题用）：沪市 1.，深市/北交所 0.
-    var secid: String { "\(marketPrefix == "sh" ? 1 : 0).\(code)" }
+    // 东财 secid（第三源/K线/专题用）：港股 116.，沪市 1.，深市/北交所 0.
+    var secid: String {
+        if market == .hk { return "116.\(code)" }
+        return "\(marketPrefix == "sh" ? 1 : 0).\(code)"
+    }
+    enum CodingKeys: String, CodingKey { case code, name, market }
+    init(code: String, name: String, market: StockMarket = .a) {
+        self.code = code; self.name = name; self.market = market
+    }
+    // 旧JSON无 market 字段默认A股
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decode(String.self, forKey: .code)
+        name = try c.decode(String.self, forKey: .name)
+        market = try c.decodeIfPresent(StockMarket.self, forKey: .market) ?? .a
+    }
     static func infer(code: String) -> StockRef {
         let known = ["510300": "沪深300ETF", "600519": "贵州茅台", "000001": "平安银行",
                      "588000": "科创50ETF", "159915": "创业板ETF", "510500": "中证500ETF"]
         return StockRef(code: code, name: known[code] ?? code)
+    }
+    static func inferHK(code: String) -> StockRef {
+        StockRef(code: code, name: StockCodeParser.knownHKNames[code] ?? code, market: .hk)
+    }
+}
+
+/// 代码解析归一（搜索框/截图导入/备份校验共用）：
+/// 港股接受 00700、700.HK、HK00700、hk700、00700.HK 等写法，归一为5位代码+市场HK；
+/// A股接受6位代码（可带 sh/sz/bj 前缀或 .SH/.SZ 后缀）。纯5位/更短数字不猜市场，
+/// 避免把金额/日期误认成港股——须带 HK 标记或由名称搜索确认。
+enum StockCodeParser {
+    static let knownHKNames: [String: String] = [
+        "00700": "腾讯控股", "09988": "阿里巴巴-W", "03690": "美团-W",
+        "01810": "小米集团-W", "00941": "中国移动", "01299": "友邦保险",
+        "00005": "汇丰控股", "00883": "中国海洋石油", "02318": "中国平安",
+        "00388": "香港交易所", "09618": "京东集团-SW", "01024": "快手-W",
+    ]
+    /// 名称直达（搜索框输「腾讯控股」等常见港股名，不用等网络搜索）
+    static func knownHKByName(_ keyword: String) -> StockRef? {
+        let k = keyword.trimmingCharacters(in: .whitespaces)
+        guard let hit = knownHKNames.first(where: { $0.value == k || $0.value.hasPrefix(k) && k.count >= 2 })
+        else { return nil }
+        return StockRef(code: hit.key, name: hit.value, market: .hk)
+    }
+    /// 把用户输入解析成 (市场, 归一代码)；解析不了返回 nil（不猜）
+    static func parse(_ raw: String) -> (market: StockMarket, code: String)? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        s = s.replacingOccurrences(of: " ", with: "")
+        guard !s.isEmpty else { return nil }
+        var hkMarked = false
+        if s.hasSuffix(".HK") { hkMarked = true; s = String(s.dropLast(3)) }
+        if s.hasPrefix("HK") { hkMarked = true; s = String(s.dropFirst(2)) }
+        if hkMarked {
+            guard s.allSatisfy(\.isNumber), (1...5).contains(s.count),
+                  let n = Int(s), n > 0 else { return nil }
+            return (.hk, String(format: "%05d", n))
+        }
+        for suffix in [".SH", ".SZ", ".BJ"] where s.hasSuffix(suffix) {
+            s = String(s.dropLast(3))
+        }
+        for prefix in ["SH", "SZ", "BJ"] where s.hasPrefix(prefix) {
+            s = String(s.dropFirst(2))
+        }
+        if s.count == 5, s.allSatisfy(\.isNumber), s.hasPrefix("0") {
+            // 5位且0开头（如00700）A股不存在，按港股归一；纯700这类短码不猜
+            return (.hk, s)
+        }
+        guard s.count == 6, s.allSatisfy(\.isNumber) else { return nil }
+        return (.a, s)
+    }
+    static func ref(from raw: String) -> StockRef? {
+        guard let parsed = parse(raw) else { return nil }
+        return parsed.market == .hk ? .inferHK(code: parsed.code) : .infer(code: parsed.code)
+    }
+    /// 代码与市场是否匹配（备份导入/自选校验）：A股6位且前缀合法，港股5位数字
+    static func isValid(code: String, market: StockMarket) -> Bool {
+        switch market {
+        case .hk:
+            return code.count == 5 && code.allSatisfy(\.isNumber) && code != "00000"
+        case .a:
+            return WatchlistOCR.isValidCode(code)
+        }
+    }
+}
+
+/// 模拟费用口径（A股与港股分开，港股与空间同一详细口径）：
+/// A股：佣金0.025%最低5元 + 过户费0.001%（ETF免）；卖出印花税0.05%（ETF免）。
+/// 港股（每边）：佣金max(5港元, 0.025%)计至仙（四舍五入到分）+ 印花税0.1%
+/// （买卖双边，向上取整至港元）+ 证监会交易征费0.0027% + 会计及财务汇报局
+/// 征费0.00015% + 港交所交易费0.00565% + CCASS交收费0.0042%（四项各计至仙）。
+/// 例：10万港元每边137.70港元（佣金25 + 印花税100 + 征费等12.70）。
+/// 各券商佣金/平台费不同，真实费用以券商为准。不含滑点与汇率换算。
+enum MarketRules {
+    /// 模拟一手股数：A股100股；港股每手各股不同、拿不到确切值时按100股保守口径
+    static func lotSize(market: StockMarket) -> Int { 100 }
+    static func lotNote(market: StockMarket) -> String {
+        market == .hk
+            ? "港股每手股数各股不同，这里拿不到确切每手，按100股一手保守口径模拟，真实每手可能不同"
+            : "100股一手"
+    }
+    static func fee(amount: Double, buy: Bool, market: StockMarket, isETF: Bool) -> Double {
+        switch market {
+        case .a:
+            let commission = max(5, amount * 0.00025)
+            let transfer = isETF ? 0 : amount * 0.00001
+            let stamp = (!buy && !isETF) ? amount * 0.0005 : 0
+            return commission + transfer + stamp
+        case .hk:
+            // 计至仙：四舍五入到分（加极小量抵浮点误差）；印花税向上取整至港元
+            func toCent(_ v: Double) -> Double { ((v + 1e-9) * 100).rounded() / 100 }
+            let commission = toCent(max(5, amount * 0.00025))
+            let stamp = (amount * 0.001 - 1e-9).rounded(.up)
+            let levies = toCent(amount * 0.000027)      // 证监会交易征费0.0027%
+                + toCent(amount * 0.0000015)            // 会财局征费0.00015%
+                + toCent(amount * 0.0000565)            // 港交所交易费0.00565%
+                + toCent(amount * 0.000042)             // CCASS交收费0.0042%
+            return commission + stamp + levies
+        }
+    }
+    static func feeNote(market: StockMarket) -> String {
+        market == .hk
+            ? "港股费用（每边）：佣金0.025%最低5港元计至仙 + 印花税0.1%双边向上取整至港元 + 证监会0.0027%/会财局0.00015%/港交所0.00565%/CCASS0.0042%各计至仙（10万港元约137.70港元）；各券商佣金/平台费不同、以券商为准，不含滑点与汇率换算"
+            : "佣金0.025%最低5元 + 过户费0.001%（ETF免），卖出印花税0.05%（ETF免），不含滑点"
     }
 }
 
@@ -45,7 +184,9 @@ struct Quote: Identifiable {
     var trusted: Bool = true
     /// 上次刷新留存的缓存行情：只供显示，不算本次一源，绝不可触发
     var fromCache: Bool = false
-    var id: String { code }
+    /// 所属市场（港股价格为港币）；旧代码构造默认A股
+    var market: StockMarket = .a
+    var id: String { "\(market.rawValue):\(code)" }
     var isValid: Bool { price > 0 }
 }
 
@@ -60,7 +201,22 @@ struct Position: Codable, Identifiable {
     var name: String
     var shares: Int
     var cost: Double
-    var id: String { code }
+    var market: StockMarket = .a
+    var id: String { "\(market.rawValue):\(code)" }
+    enum CodingKeys: String, CodingKey { case code, name, shares, cost, market }
+    init(code: String, name: String, shares: Int, cost: Double, market: StockMarket = .a) {
+        self.code = code; self.name = name; self.shares = shares
+        self.cost = cost; self.market = market
+    }
+    // 旧JSON无 market 默认A股，旧持仓不丢
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decode(String.self, forKey: .code)
+        name = try c.decode(String.self, forKey: .name)
+        shares = try c.decode(Int.self, forKey: .shares)
+        cost = try c.decode(Double.self, forKey: .cost)
+        market = try c.decodeIfPresent(StockMarket.self, forKey: .market) ?? .a
+    }
 }
 
 /// 模拟成交记录：每笔可追溯（触发原因、采用价格、费用、行情时间、成交后现金）
@@ -78,6 +234,10 @@ struct TradeRecord: Codable, Identifiable {
     var reason: String          // 触发原因，如手动模拟买卖
     var quoteTimeText: String   // 采用价格的行情时间，拿不到写未知
     var sourceText: String? = nil   // 采用价格的来源与交叉验证结论；旧记录没有此字段为 nil
+    var market: StockMarket? = nil  // 旧记录没有此字段为 nil，按A股理解
+    var signalAction: String? = nil // 成交当时信号（要买/要卖/不动）；旧流水为 nil=未记录
+    var trendBias: String? = nil    // 成交当时趋势（偏强/偏弱）；旧流水为 nil=未记录
+    var trendText: String? = nil    // 成交当时历史相似走势一句话；旧流水为 nil
     var createdAt: Date = Date()
 }
 
@@ -109,7 +269,48 @@ struct PaperAccount: Codable, Identifiable {
     }
 }
 
-/// 统一备份文件（带版本号）：自选、模拟账含成交记录、提醒、主题
+/// 自定义价格提醒：高于/低于目标价，行情新鲜且双源校验通过才触发；
+/// 触发后自动解除布防（armed=false），价格回到另一侧才重新布防，防刷屏。
+/// 旧备份没有此结构；字段缺失时给默认值，向后兼容。
+struct PriceAlert: Codable, Identifiable {
+    var id: UUID = UUID()
+    var code: String
+    var name: String
+    var market: StockMarket = .a
+    var direction: String       // 高于 / 低于
+    var targetPrice: Double
+    var enabled: Bool = true
+    var armed: Bool = true      // 是否布防中（触发后 false，回另一侧或重开才 true）
+    var triggerCount: Int = 0
+    var stockId: String { "\(market.rawValue):\(code)" }
+    var displayCode: String { market == .hk ? "\(code).HK" : code }
+    enum CodingKeys: String, CodingKey {
+        case id, code, name, market, direction, targetPrice, enabled, armed, triggerCount
+    }
+    init(id: UUID = UUID(), code: String, name: String, market: StockMarket = .a,
+         direction: String, targetPrice: Double, enabled: Bool = true,
+         armed: Bool = true, triggerCount: Int = 0) {
+        self.id = id; self.code = code; self.name = name; self.market = market
+        self.direction = direction; self.targetPrice = targetPrice
+        self.enabled = enabled; self.armed = armed; self.triggerCount = triggerCount
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        code = try c.decode(String.self, forKey: .code)
+        name = try c.decode(String.self, forKey: .name)
+        market = try c.decodeIfPresent(StockMarket.self, forKey: .market) ?? .a
+        direction = try c.decode(String.self, forKey: .direction)
+        targetPrice = try c.decode(Double.self, forKey: .targetPrice)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        armed = try c.decodeIfPresent(Bool.self, forKey: .armed) ?? true
+        triggerCount = try c.decodeIfPresent(Int.self, forKey: .triggerCount) ?? 0
+    }
+}
+
+/// 统一备份文件（带版本号）：自选、模拟账含成交记录、提醒、主题；
+/// holdings（真实持仓导入）与 priceAlerts 为可选新字段，旧备份没有时为 nil，
+/// 解码不丢数据；新备份含这两项。
 struct BackupPayload: Codable {
     var version: Int = 1
     var exportedAt: Date = Date()
@@ -117,12 +318,18 @@ struct BackupPayload: Codable {
     var accounts: [PaperAccount]
     var reminders: [ReminderItem]
     var theme: String
+    var holdings: [Position]? = nil
+    var priceAlerts: [PriceAlert]? = nil
 }
 
 struct NewsItem: Identifiable {
     var id = UUID()
     var title: String
     var time: String
+    var url: String = ""            // 公告原文链接（拿不到为空，不编造）
+    var body: String? = nil         // 公告正文（专题源通常只给标题，拿不到为 nil）
+    var stockName: String = ""
+    var stockCode: String = ""
 }
 
 enum Store {
@@ -145,7 +352,7 @@ struct SignalItem: Identifiable {
     var rule: String = "双均线（5日上穿/下穿20日）"
     var asOf: String = ""           // 依据的K线最后日期
     var limitation: String = "均线信号会滞后，震荡市容易反复打脸；只作研究，不是买卖建议。"
-    var id: String { stock.code }
+    var id: String { stock.id }
 }
 
 struct ReminderItem: Codable, Identifiable {
@@ -153,6 +360,7 @@ struct ReminderItem: Codable, Identifiable {
     var text: String
     var date: String
     var read: Bool = false
+    var dedupKey: String? = nil  // 去重键（同股票同类型同日/同事件只一条）；旧数据为 nil
 }
 
 struct BoardItem: Identifiable {
@@ -199,6 +407,9 @@ struct MarketMood {
     var poolDate: String = ""         // 涨跌停池数据日期
     var marginYi: Double? = nil       // 融资余额（亿，东财数据中心专题）
     var marginDate: String = ""
+    var upCount: Int? = nil           // 上涨家数（沪深合计，东财专题指数家数字段）
+    var downCount: Int? = nil         // 下跌家数
+    var flatCount: Int? = nil         // 平盘家数
     var northNote: String = ""
     var sourceNote: String = ""       // 实际来源标注
     var problemNote: String? = nil    // 哪几项暂取不到，如实上报不静默

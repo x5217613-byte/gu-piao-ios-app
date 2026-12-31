@@ -5,6 +5,11 @@ struct StockDetailView: View {
     @EnvironmentObject var vm: AppViewModel
     let stock: StockRef
     @State private var health: HealthCheck? = nil
+    @State private var healthNote: String? = nil   // 空/失败/不支持分开写
+    @State private var showHealthDetail = false
+    @State private var trend: TrendAssessment? = nil
+    @State private var trendNote: String? = nil
+    @State private var showTrend = false
     @State private var anns: [NewsItem] = []
     @State private var annNote: String? = nil
     @State private var loading = true
@@ -13,30 +18,92 @@ struct StockDetailView: View {
             SpaceCard { CardTitle(title: "行情"); QuoteRow(stock: stock) }
             SpaceCard {
                 CardTitle(title: "个股体检", sub: "五维，只翻译不预测 · 日K/估值东财专题（延迟）")
-                if loading { Text("体检中…").foregroundStyle(.secondary) }
+                if loading && health == nil { Text("体检中…").foregroundStyle(.secondary) }
                 else if let h = health {
+                    // 默认只显结论与限制，五维/估值细节折叠，详情不超长
                     Text("综合 \(h.score) 分").font(.title3.bold())
-                    LabeledContent("趋势", value: "\(h.trend)")
-                    LabeledContent("动量", value: "\(h.momentum)")
-                    LabeledContent("估值", value: "\(h.valuation)")
-                    LabeledContent("质量", value: "\(h.quality)")
-                    LabeledContent("风险", value: "\(h.risk)")
-                    if let pe = h.pe { LabeledContent("市盈率 PE", value: String(format: "%.1f", pe)) }
-                    if let pb = h.pb { LabeledContent("市净率 PB", value: String(format: "%.2f", pb)) }
-                    if let roe = h.roe { LabeledContent("ROE", value: String(format: "%.1f%%", roe)) }
                     Text(healthExplain(h)).font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(h.note).font(.caption).foregroundStyle(.secondary)
-                } else { Text("日K暂取不到或不足60个交易日，体检算不出，下拉重试").foregroundStyle(.secondary) }
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let healthNote {
+                        Text(healthNote).font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(showHealthDetail ? "收起五维细节" : "查看依据（五维与估值）") {
+                        showHealthDetail.toggle()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    if showHealthDetail {
+                        LabeledContent("趋势", value: "\(h.trend)")
+                        LabeledContent("动量", value: "\(h.momentum)")
+                        LabeledContent("估值", value: "\(h.valuation)")
+                        LabeledContent("质量", value: "\(h.quality)")
+                        LabeledContent("风险", value: "\(h.risk)")
+                        if let pe = h.pe { LabeledContent("市盈率 PE", value: String(format: "%.1f", pe)) }
+                        if let pb = h.pb { LabeledContent("市净率 PB", value: String(format: "%.2f", pb)) }
+                        if let roe = h.roe { LabeledContent("ROE", value: String(format: "%.1f%%", roe)) }
+                    }
+                } else {
+                    Text(healthNote ?? "还没有体检数据（暂无），下拉刷新")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("重试") { Task { await load() } }
+                        .font(.subheadline.weight(.semibold)).disabled(loading)
+                }
             }
             SpaceCard {
-                CardTitle(title: "公告", sub: "东财专题（延迟）")
-                if let annNote { Text(annNote).font(.caption).foregroundStyle(.orange) }
-                else if anns.isEmpty && !loading { Text("暂无公告").foregroundStyle(.secondary) }
-                ForEach(anns) { a in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.title)
-                        if !a.time.isEmpty { Text(a.time).font(.caption).foregroundStyle(.secondary) }
+                CardTitle(title: "历史相似走势", sub: "实验 · 之后5个交易日 · 样本<20不给占比 · 只翻译不预测")
+                if let trend {
+                    // 结论、样本数与限制默认同显；只折叠计算细节（分桶口径/失效条件）
+                    Text(trend.headlineText).font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let trendNote {
+                        Text(trendNote).font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    Button(showTrend ? "收起计算细节" : "查看依据（分桶口径与失效条件）") {
+                        showTrend.toggle()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    if showTrend {
+                        Text(trend.summaryText).font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("口径：类似情况按当时收盘价与20日均线、5日与20日均线、近10日涨跌分桶，只用当时以前数据；统计之后5个交易日。样本<20或行情过期/冲突时不给占比。")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text(loading ? "计算中…" : (trendNote ?? "还没有历史相似走势数据（暂无），下拉刷新"))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !loading {
+                        Button("重试") { Task { await load() } }
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+            }
+            PositionSizerCard(stock: stock)
+            AHPremiumCard(stock: stock)
+            PriceAlertsCard(stock: stock)
+            SpaceCard {
+                CardTitle(title: "公告", sub: stock.market == .hk
+                    ? "暂不支持：港股公告未接入"
+                    : "东财专题（延迟）· 点开看大白话解读")
+                Text(stock.market.rulesNote).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let annNote, stock.market != .hk {
+                    Button("重试公告") { Task { await load() } }
+                        .font(.subheadline.weight(.semibold)).disabled(loading)
+                }
+                if stock.market == .hk {
+                    Text("暂不支持：当前数据源未接入港股公告，拿不到原文，不拿A股公告冒充。重要事项请以港交所披露为准。")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let annNote { Text(annNote).font(.caption).foregroundStyle(.orange) }
+                else if anns.isEmpty && !loading { Text("暂无公告（还没有数据）").foregroundStyle(.secondary) }
+                ForEach(anns) { a in
+                    AnnouncementRow(item: a, stockName: stock.name)
                 }
             }
         }
@@ -50,17 +117,52 @@ struct StockDetailView: View {
         defer { loading = false }
         if let fresh = await QuoteService.announcements(for: stock) {
             anns = fresh; annNote = nil
+            // 重要公告进提醒中心（去重在 addReminder 里），只提醒事实不作买卖信号
+            for a in fresh {
+                let reading = AnnouncementInterpreter.read(
+                    title: a.title, body: a.body, stockName: stock.name, date: a.time)
+                if reading.important {
+                    vm.addReminder("重要公告：\(reading.oneLine)（\(a.time)）",
+                                   dedupKey: "ann:\(stock.id):\(a.time):\(a.title)")
+                }
+            }
         } else {
-            annNote = anns.isEmpty ? "公告暂取不到（东财专题），下拉重试"
+            annNote = anns.isEmpty ? "公告拉取失败（东财专题），点重试或下拉刷新"
                                    : "公告本次更新失败（东财专题），显示上次数据"
         }
-        guard let lines = try? await QuoteService.klines(for: stock, limit: 250),
-              lines.count >= 60 else { health = nil; return }
+        let lines: [KLine]
+        do {
+            lines = try await QuoteService.klines(for: stock, limit: 250)
+        } catch {
+            // 失败不清空：旧体检/走势保留并标注是上次的，卡内可重试
+            healthNote = health == nil
+                ? "体检拉取失败（日K，东财专题），点重试或下拉刷新"
+                : "体检本次更新失败（日K，东财专题），上面是上次结果；点重试或下拉刷新"
+            trendNote = trend == nil
+                ? "历史相似走势拉取失败（日K，东财专题），点重试或下拉刷新"
+                : "历史相似走势本次更新失败，上面是上次结果；点重试或下拉刷新"
+            return
+        }
         let closes = lines.map(\.close)
+        if lines.count >= 21 {
+            trend = TrendProbability.assess(
+                closes: closes, asOf: lines.last?.date ?? "",
+                blockedReason: TrendProbability.blockReason(quote: vm.quotes[stock.id]))
+            trendNote = trend == nil ? "日K数据异常，历史相似走势暂不支持计算" : nil
+        } else {
+            trend = nil
+            trendNote = "日K只有\(lines.count)个交易日（不足21个），历史相似走势暂不支持计算"
+        }
+        guard lines.count >= 60 else {
+            health = nil
+            healthNote = "日K只有\(lines.count)个交易日（不足60个），体检暂不支持计算"
+            return
+        }
+        healthNote = nil
         let last = closes.last ?? 0
         let ma20 = closes.suffix(20).reduce(0, +) / 20
         let ma60 = closes.suffix(60).reduce(0, +) / 60
-        let trend = last > ma20 && ma20 > ma60 ? 80 : (last > ma60 ? 60 : 35)
+        let trendScore = last > ma20 && ma20 > ma60 ? 80 : (last > ma60 ? 60 : 35)
         let mom60 = closes.count > 60 ? (last / closes[closes.count - 61] - 1) * 100 : 0
         let momentum = max(10, min(90, 50 + Int(mom60)))
         var rets: [Double] = []
@@ -75,16 +177,71 @@ struct StockDetailView: View {
         let quality: Int
         if let roe = v.roe { quality = roe > 15 ? 85 : (roe > 8 ? 65 : (roe > 0 ? 45 : 25)) }
         else { quality = 50 }
-        let score = (trend + momentum + valuation + quality + risk) / 5
-        let note = v.pe == nil
+        let score = (trendScore + momentum + valuation + quality + risk) / 5
+        let note = stock.market == .hk
+            ? "暂不支持：港股估值/ROE专题未接入，估值/质量按中性50分；日K为港币前复权。分数只帮你看懂现状，不是买卖建议。"
+            : (v.pe == nil
             ? "ETF无个股基本面或估值数据缺失，估值/质量按中性50分。分数只帮你看懂现状，不是买卖建议。"
-            : "估值 PE(TTM)/PB、ROE 近似TTM来自东财专题（延迟）。分数只帮你看懂现状，不是买卖建议。估值高不等于会跌，低不等于会涨。"
-        health = HealthCheck(score: score, trend: trend, momentum: momentum,
+            : "估值 PE(TTM)/PB、ROE 近似TTM来自东财专题（延迟）。分数只帮你看懂现状，不是买卖建议。估值高不等于会跌，低不等于会涨。")
+        health = HealthCheck(score: score, trend: trendScore, momentum: momentum,
                              valuation: valuation, quality: quality, risk: risk,
                              pe: v.pe, pb: v.pb, roe: v.roe, note: note)
     }
 }
 
+
+
+/// 公告一行：一句话结论先行，点开大白话解读（发生了什么/金额日期/影响/风险），保留原文链接
+struct AnnouncementRow: View {
+    let item: NewsItem
+    let stockName: String
+    @State private var expanded = false
+    var body: some View {
+        let reading = AnnouncementInterpreter.read(
+            title: item.title, body: item.body, stockName: stockName, date: item.time)
+        VStack(alignment: .leading, spacing: 4) {
+            Button { expanded.toggle() } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(reading.oneLine)
+                        .font(.subheadline.weight(reading.important ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        if !item.time.isEmpty {
+                            Text(item.time).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if reading.important {
+                            Text("重要 · 已进提醒").font(.caption).foregroundStyle(.orange)
+                        }
+                        Text(expanded ? "收起解读" : "点开大白话解读")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                Text(reading.what).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(reading.amountsDates).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(reading.impact).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(reading.risk).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(reading.basis).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let url = URL(string: item.url), !item.url.isEmpty {
+                    Link("看公告原文 ›", destination: url).font(.subheadline)
+                } else {
+                    Text("原文链接未提供（专题源没给，暂不支持直达），以交易所/公司披露为准。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
 
 /// 体检讲人话：哪项强、哪项拖后腿、哪项缺数据
 func healthExplain(_ h: HealthCheck) -> String {
@@ -108,6 +265,10 @@ struct MoodView: View {
                 if let t = vm.mood.turnoverYi {
                     LabeledContent("两市成交额", value: String(format: "%.0f亿", t))
                 }
+                if let up = vm.mood.upCount, let down = vm.mood.downCount {
+                    LabeledContent("涨跌家数（沪深）",
+                                   value: "涨\(up) · 跌\(down)\(vm.mood.flatCount.map { " · 平\($0)" } ?? "")")
+                }
                 if let lu = vm.mood.limitUp {
                     LabeledContent("涨停家数\(vm.mood.poolDate.isEmpty ? "" : "（\(vm.mood.poolDate)）")",
                                    value: "\(lu)")
@@ -121,7 +282,9 @@ struct MoodView: View {
                     LabeledContent("融资余额", value: String(format: "%.0f亿（%@）", m, vm.mood.marginDate))
                 }
                 if vm.mood.turnoverYi == nil && vm.mood.limitUp == nil && vm.mood.marginYi == nil {
-                    Text("数据拉取失败，下拉重试").foregroundStyle(.secondary)
+                    Text("资金面数据拉取失败（新浪/东财专题），没有旧数据可显示；下拉重试")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let problem = vm.mood.problemNote {
                     Text(problem).font(.caption).foregroundStyle(.orange)
@@ -146,13 +309,13 @@ struct BoardsView: View {
                 CardTitle(title: "涨幅靠前板块", sub: "新浪专题（延迟）· 成交额不是主力净流入")
                 if let note = vm.boardsNote {
                     Text(note).font(.caption).foregroundStyle(.orange)
-                } else if vm.boardsTop.isEmpty { Text("下拉刷新").foregroundStyle(.secondary) }
+                } else if vm.boardsTop.isEmpty { Text("还没有板块数据（暂无），下拉刷新").foregroundStyle(.secondary) }
                 ForEach(vm.boardsTop) { b in BoardRow(b: b) }
             }
             SpaceCard {
                 CardTitle(title: "跌幅靠前板块", sub: "新浪专题（延迟）")
                 if vm.boardsBottom.isEmpty && vm.boardsNote == nil {
-                    Text("下拉刷新").foregroundStyle(.secondary)
+                    Text("还没有板块数据（暂无），下拉刷新").foregroundStyle(.secondary)
                 }
                 ForEach(vm.boardsBottom) { b in BoardRow(b: b) }
             }
@@ -200,7 +363,7 @@ struct BillboardView: View {
                           sub: "东财专题（延迟）\(vm.billboard.first.map { " · \($0.date)" } ?? "")")
                 if let note = vm.billboardNote {
                     Text(note).font(.caption).foregroundStyle(.orange)
-                } else if vm.billboard.isEmpty { Text("下拉刷新").foregroundStyle(.secondary) }
+                } else if vm.billboard.isEmpty { Text("还没有龙虎榜数据（暂无），下拉刷新").foregroundStyle(.secondary) }
                 ForEach(vm.billboard) { item in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline) {
@@ -234,7 +397,7 @@ struct CalendarView: View {
                 CardTitle(title: "未来重要事件", sub: "预计为惯例窗口 · 解禁东财专题（延迟）")
                 if let note = vm.calendarNote {
                     Text(note).font(.caption).foregroundStyle(.orange)
-                } else if vm.calendar.isEmpty { Text("下拉刷新").foregroundStyle(.secondary) }
+                } else if vm.calendar.isEmpty { Text("还没有日历数据（暂无），下拉刷新").foregroundStyle(.secondary) }
                 ForEach(vm.calendar) { item in
                     HStack(alignment: .firstTextBaseline) {
                         Text(item.date).font(.caption).foregroundStyle(.secondary)
@@ -261,7 +424,7 @@ struct RemindersView: View {
         PageScroll {
             SpaceCard {
                 CardTitle(title: "提醒中心")
-                if vm.reminders.isEmpty { Text("暂无提醒。自选涨跌超5%会出现在这里。").foregroundStyle(.secondary) }
+                if vm.reminders.isEmpty { Text("暂无提醒。历史相似走势失效、重要公告、数据冲突/过期、价格提醒会出现在这里。").foregroundStyle(.secondary) }
                 ForEach(vm.reminders) { r in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.text).foregroundStyle(r.read ? .secondary : .primary)
@@ -275,6 +438,7 @@ struct RemindersView: View {
                     }
                 }
             }
+            PriceAlertsCard()
         }
         .themeBackground()
         .navigationTitle("提醒中心")
@@ -297,7 +461,7 @@ struct BackupView: View {
         PageScroll {
             SpaceCard {
                 CardTitle(title: "备份与恢复", sub: "换手机/重装前先导出")
-                Text("备份包含：自选 \(vm.watchlist.count) 只、模拟账户 \(vm.accounts.count) 户（含成交记录）、提醒 \(vm.reminders.count) 条、当前主题。文件只存在你手里，不上传。")
+                Text("备份包含：自选 \(vm.watchlist.count) 只、模拟账户 \(vm.accounts.count) 户（含成交记录）、持仓 \(vm.holdings.count) 只、价格提醒 \(vm.priceAlerts.count) 条、提醒 \(vm.reminders.count) 条、当前主题。文件只存在你手里，不上传。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button("生成备份文件") { makeExport() }
                     .font(.body.bold())
@@ -310,7 +474,7 @@ struct BackupView: View {
                 Divider()
                 Button("导入备份文件…") { showImporter = true }
                     .font(.body.bold())
-                Text("导入会覆盖现在的自选、模拟账和提醒。导入前会先预览内容、等你确认，并自动另存一份导入前的数据（下面可恢复）。")
+                Text("导入会覆盖现在的自选、模拟账、持仓、价格提醒和提醒（旧备份没有持仓/价格提醒字段，导入后这两项为空）。导入前会先预览内容、等你确认，并自动另存一份导入前的数据（下面可恢复）。")
                     .font(.caption).foregroundStyle(.secondary)
                 if let pre = preImport {
                     Button("恢复导入前的数据（\(pre.accounts.count) 户 · \(pre.watchlist.count) 只自选）") {
@@ -338,7 +502,7 @@ struct BackupView: View {
                 }
             }
         } message: {
-            Text("会覆盖现在的自选、模拟账和提醒；恢复前当前数据也会另存一份。")
+            Text("会覆盖现在的自选、模拟账、持仓、价格提醒和提醒；恢复前当前数据也会另存一份。")
         }
         .alert("确认导入这份备份？",
                isPresented: Binding(get: { pending != nil },
@@ -355,7 +519,7 @@ struct BackupView: View {
             }
         } message: {
             if let p = pending {
-                Text("备份版本 v\(p.version)，导出于 \(p.exportedAt.formatted())。含自选 \(p.watchlist.count) 只、模拟账户 \(p.accounts.count) 户、提醒 \(p.reminders.count) 条。导入会覆盖当前数据。")
+                Text("备份版本 v\(p.version)，导出于 \(p.exportedAt.formatted())。含自选 \(p.watchlist.count) 只、模拟账户 \(p.accounts.count) 户、持仓 \(p.holdings?.count ?? 0) 只、价格提醒 \(p.priceAlerts?.count ?? 0) 条、提醒 \(p.reminders.count) 条。导入会覆盖当前数据。")
             }
         }
     }
@@ -402,5 +566,93 @@ struct BackupView: View {
             return
         }
         pending = payload
+    }
+}
+
+
+/// 仓位风险计算（收进个股详情，点开算）：最多股数与金额，费用计入，不作买卖建议
+struct PositionSizerCard: View {
+    @EnvironmentObject var vm: AppViewModel
+    let stock: StockRef
+    @State private var expanded = false
+    @State private var capitalText = "100000"
+    @State private var riskPctText = "1"
+    @State private var riskAmountText = ""
+    @State private var entryText = ""
+    @State private var invalidText = ""
+    @State private var volatilityText = "5"
+    @State private var useVolatility = false
+    var body: some View {
+        SpaceCard {
+            CardTitle(title: "仓位风险计算",
+                      sub: "最多买多少不超风险预算 · 不是买卖建议")
+            Button(expanded ? "收起计算" : "展开计算（总资金/可接受亏损/失效价或波动）") {
+                expanded.toggle()
+                if expanded, entryText.isEmpty, let q = vm.quotes[stock.id] {
+                    entryText = String(format: "%.3f", q.price)
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if expanded {
+                field("总资金（\(stock.market.currencyName)）", $capitalText)
+                field("可接受亏损比例 %（与金额二选一，金额优先）", $riskPctText)
+                field("可接受亏损金额（\(stock.market.currencyName)，可空）", $riskAmountText)
+                field("计划买入价（\(stock.market.currencyName)）", $entryText)
+                Toggle("用波动估算失效距离", isOn: $useVolatility)
+                if useVolatility {
+                    field("波动 %（失效价=买入价×(1-波动)）", $volatilityText)
+                } else {
+                    field("失效价（\(stock.market.currencyName)，低于买入价）", $invalidText)
+                }
+                if let result = result {
+                    Text(result.lots > 0
+                         ? "最多 \(result.lots) 手（\(result.shares)股），金额约 \(currencyText(result.amount, market: stock.market))，买入费用约 \(currencyText(result.buyFee, market: stock.market))，合计占用 \(currencyText(result.totalCost, market: stock.market))；到失效价预计亏损约 \(currencyText(result.lossAtInvalidation, market: stock.market))（预算 \(currencyText(result.riskBudget, market: stock.market))）。"
+                         : "按这个预算连一手都装不下。")
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(result.note).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(invalidNote)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+    private func field(_ label: String, _ text: Binding<String>) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            TextField("", text: text)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 120)
+                .padding(8)
+                .overlay(RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.secondary.opacity(0.4)))
+        }
+    }
+    /// 失效价不合理如实提示、不给股数
+    private var invalidNote: String {
+        if !useVolatility, let entry = Double(entryText), entry > 0,
+           let invalid = Double(invalidText), invalid >= entry {
+            return "失效价不合理：买入方向失效价（\(invalidText)）须低于买入价（\(entryText)），现在这样不给股数，改好再算。"
+        }
+        return "把总资金、可接受亏损、买入价和失效价（或波动）填好，这里自动算。失效价须低于买入价。"
+    }
+    private var result: PositionSizeResult? {
+        PositionSizer.calculate(
+            totalCapital: Double(capitalText) ?? 0,
+            riskAmount: Double(riskAmountText),
+            riskPct: Double(riskPctText),
+            entryPrice: Double(entryText) ?? 0,
+            invalidationPrice: useVolatility ? nil : Double(invalidText),
+            volatilityPct: useVolatility ? Double(volatilityText) : nil,
+            market: stock.market,
+            isETF: stock.market == .a && QuoteService.isETFCode(stock.code))
     }
 }

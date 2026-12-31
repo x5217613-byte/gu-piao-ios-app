@@ -9,9 +9,11 @@ import UIKit
 struct ImportCandidate: Identifiable {
 var code: String
 var name: String
+var market: StockMarket = .a
 var selected: Bool = true
 var already: Bool = false // 已在自选里
-var id: String { code}
+var id: String { "\(market.rawValue):\(code)" }
+var displayCode: String { market == .hk ? "\(code).HK" : code }
 }
 
 enum WatchlistOCR {
@@ -119,14 +121,42 @@ let norm = lines.map(normalize)
 var found: [ImportCandidate] = []
 var seen = Set<String>()
 var usedNameLines = Set<Int>()
+// 港股代码：带 HK 标记（700.HK / HK00700）或5位0开头（00700）才认，
+// 纯短数字不猜，避免把价格/日期误认成港股
+let hkRegex = try! NSRegularExpression(
+pattern: #"(?i)(?:HK\s*(\d{1,5})|(\d{1,5})\s*\.\s*HK|(?<!\d)(0\d{4})(?!\d))"#)
+for (i, line) in norm.enumerated() {
+let ns = line as NSString
+for m in hkRegex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+var rawCode = ""
+for g in 1...3 where m.range(at: g).location != NSNotFound {
+rawCode = ns.substring(with: m.range(at: g)); break
+}
+guard let n = Int(rawCode), n > 0 else { continue }
+let code = String(format: "%05d", n)
+let key = "HK:\(code)"
+guard !seen.contains(key) else { continue }
+seen.insert(key)
+var name = nameIn(line)
+if name == nil {
+for j in [i - 1, i + 1] where norm.indices.contains(j) {
+if let nm = nameIn(norm[j]) { name = nm; usedNameLines.insert(j); break }
+}
+}
+let already = existing.contains(key)
+found.append(ImportCandidate(code: code,
+name: name ?? StockRef.inferHK(code: code).name,
+market: .hk, selected: !already, already: already))
+}
+}
 let regex = try! NSRegularExpression(pattern: #"(?<!\d)(\d{6})(?!\d)"#)
 
 for (i, line) in norm.enumerated() {
 let ns = line as NSString
 for m in regex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
 let code = ns.substring(with: m.range(at: 1))
-guard isValidCode(code), !seen.contains(code) else { continue}
-seen.insert(code)
+guard isValidCode(code), !seen.contains("A:\(code)") else { continue}
+seen.insert("A:\(code)")
 var name = nameIn(line)
 if name == nil {
 // 名称常在代码的上一行或下一行
@@ -136,7 +166,7 @@ name = n; usedNameLines.insert(j); break
 }
 }
 }
-let already = existing.contains(code)
+let already = existing.contains("A:\(code)")
 found.append(ImportCandidate(code: code,
 name: name ?? StockRef.infer(code: code).name,
 selected: !already, already: already))
@@ -192,7 +222,7 @@ Image(systemName: "chevron.right").foregroundStyle(t.dim)
 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.border))
 }
 .foregroundStyle(.primary)
-Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。识别在手机本地完成，图片不上传；只有名称时用东财专题搜索反查代码（延迟，许可未确认）。")
+Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。港股认带HK标记或5位代码（如00700、700.HK），纯短数字不猜、可能漏认，请核对。识别在手机本地完成，图片不上传；只有名称时用东财专题搜索反查代码（延迟，许可未确认）。")
 .font(.footnote).foregroundStyle(t.dim)
 if busy {
 HStack(spacing: 10) {
@@ -225,7 +255,7 @@ HStack(spacing: 8) {
 VStack(alignment:.leading, spacing: 2) {
 Text(cand.name).font(.body.bold())
 .fixedSize(horizontal: false, vertical: true)
-Text(cand.code).font(.caption).foregroundStyle(t.dim)
+Text("\(cand.displayCode) · \(cand.market.badge)").font(.caption).foregroundStyle(t.dim)
 }
 Spacer()
 if cand.already {
@@ -280,16 +310,16 @@ loadFailed += 1
 }
 }
 pickerItems = [] // 清空选择，同一张图也能重新选一次
-let existing = Set(vm.watchlist.map(\.code))
+let existing = Set(vm.watchlist.map(\.id))
 let parsed = WatchlistOCR.parse(lines: lines, existing: existing)
 var out = parsed.found
 // 只有名称的，逐个用搜索接口反查代码；查不到的跳过并计数
 var unresolved = 0
 for name in parsed.nameOnly {
 if let ref = await QuoteService.searchStock(name) {
-guard !out.contains(where: { $0.code == ref.code}) else { continue}
-let already = existing.contains(ref.code)
-out.append(ImportCandidate(code: ref.code, name: ref.name,
+guard !out.contains(where: { $0.id == ref.id}) else { continue}
+let already = existing.contains(ref.id)
+out.append(ImportCandidate(code: ref.code, name: ref.name, market: ref.market,
 selected: !already, already: already))
 } else {
 unresolved += 1
@@ -309,15 +339,15 @@ message = "核对一下，没认错就点导入。"
 }
 
 private func importSelected() {
-let existing = Set(vm.watchlist.map(\.code))
-let toAdd = candidates.filter { $0.selected && !$0.already && !existing.contains($0.code)}
+let existing = Set(vm.watchlist.map(\.id))
+let toAdd = candidates.filter { $0.selected && !$0.already && !existing.contains($0.id)}
 guard !toAdd.isEmpty else { return}
-vm.watchlist += toAdd.map { StockRef(code: $0.code, name: $0.name)}
+vm.watchlist += toAdd.map { StockRef(code: $0.code, name: $0.name, market: $0.market)}
 vm.save()
-let added = Set(toAdd.map(\.code))
+let added = Set(toAdd.map(\.id))
 candidates = candidates.map { c in
 var c = c
-if added.contains(c.code) { c.already = true; c.selected = false}
+if added.contains(c.id) { c.already = true; c.selected = false}
 return c
 }
 message = "已导入 \(toAdd.count) 只到自选，正在刷新行情。"
