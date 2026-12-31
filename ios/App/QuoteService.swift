@@ -755,12 +755,58 @@ extension QuoteService {
             return NewsItem(title: title,
                             time: String(str(item["notice_date"]).prefix(10)),
                             url: url, body: nil,
-                            stockName: stock?.name ?? "", stockCode: code)
+                            stockName: stock?.name ?? "", stockCode: code,
+                            source: "东财专题（延迟）", official: false)
         }
     }
 
-    /// 自选公告（东财专题）；失败返回 nil，与「暂无公告」区分。
+    /// 官方公告（巨潮）：先 topSearch 查 orgId，再 hisAnnouncement 查列表。
+    /// 任一步失败/解析不出返回 nil，调用方保留现有专题源并标注，不编造。
+    /// 本机网络实测巨潮返回网页而非JSON，未实测通过前只作尝试、失败即回退。
+    static func officialAnnouncements(for stock: StockRef) async -> [NewsItem]? {
+        guard stock.market == .a else { return nil }
+        func post(_ urlString: String, _ form: [String: String]) async -> [String: Any]? {
+            guard let url = URL(string: urlString) else { return nil }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 12)
+            req.httpMethod = "POST"
+            req.setValue("Mozilla/5.0 (compatible; personal-quant-workspace/1.0)",
+                         forHTTPHeaderField: "User-Agent")
+            req.setValue("https://www.cninfo.com.cn/", forHTTPHeaderField: "Referer")
+            req.setValue("application/x-www-form-urlencoded",
+                         forHTTPHeaderField: "Content-Type")
+            req.httpBody = form.map { "\($0.key)=\($0.value)" }
+                .joined(separator: "&").data(using: .utf8)
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+            if let dict = obj as? [String: Any] { return dict }
+            if let arr = obj as? [[String: Any]] { return ["list": arr] }
+            return nil
+        }
+        guard let search = await post(
+                "https://www.cninfo.com.cn/new/information/topSearch/query",
+                ["keyWord": stock.code, "maxNum": "5"]),
+              let hits = search["list"] as? [[String: Any]],
+              let hit = hits.first(where: { str($0["code"]) == stock.code }),
+              !str(hit["orgId"]).isEmpty else { return nil }
+        let column = stock.marketPrefix == "sh" ? "sse" : "szse"
+        guard let root = await post(
+                "https://www.cninfo.com.cn/new/hisAnnouncement/query",
+                ["pageNum": "1", "pageSize": "10", "column": column,
+                 "tabName": "fulltext", "stock": "\(stock.code),\(str(hit["orgId"]))",
+                 "searchkey": "", "secid": "", "plate": "", "category": "",
+                 "trade": "", "seDate": "", "sortName": "", "sortType": "",
+                 "isHLtitle": "true"]),
+              let rows = root["announcements"] as? [[String: Any]] else { return nil }
+        let items = OfficialAnnouncements.parseCninfoRows(rows, stock: stock)
+        return items.isEmpty ? nil : items
+    }
+
+    /// 自选公告：优先官方（巨潮），拿不到回退东财专题；失败返回 nil 与「暂无」区分。
     static func announcements(for stock: StockRef) async -> [NewsItem]? {
+        if let official = await officialAnnouncements(for: stock) { return official }
         // 港股公告当前专题源未接入：返回 nil，界面如实标注「港股公告暂无」，不拿A股公告冒充
         guard stock.market == .a else { return nil }
         var comps = URLComponents()

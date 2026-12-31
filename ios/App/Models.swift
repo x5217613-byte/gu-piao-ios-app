@@ -13,7 +13,7 @@ enum StockMarket: String, Codable, Hashable {
     /// 规则一句话（界面/信号/模拟共用，港股与A股分开说清）
     var rulesNote: String {
         self == .hk
-            ? "港股规则：无涨跌停、T+0（当天买可当天卖）、港币计价；每手股数各股不同，拿不到确切每手时模拟按100股一手保守口径并标注，真实每手可能不同。"
+            ? "港股规则：无涨跌停、T+0（当天买可当天卖）、港币计价；每手股数各股不同，未由你确认每手股数前暂停该股模拟成交和信号调仓（不按100股冒充），确认后按确认值成交。"
             : "A股规则：有涨跌停、T+1（当天买次日才可卖）、人民币计价，100股一手。"
     }
 }
@@ -127,12 +127,33 @@ enum StockCodeParser {
 /// 例：10万港元每边137.70港元（佣金25 + 印花税100 + 征费等12.70）。
 /// 各券商佣金/平台费不同，真实费用以券商为准。不含滑点与汇率换算。
 enum MarketRules {
-    /// 模拟一手股数：A股100股；港股每手各股不同、拿不到确切值时按100股保守口径
+    /// 情景估算一手股数（仓位风险未确认每手时用）：A股100股；
+    /// 港股100股只是明确标注的情景假设，绝不驱动正式模拟成交。
     static func lotSize(market: StockMarket) -> Int { 100 }
     static func lotNote(market: StockMarket) -> String {
         market == .hk
-            ? "港股每手股数各股不同，这里拿不到确切每手，按100股一手保守口径模拟，真实每手可能不同"
+            ? "港股每手股数各股不同，未确认前暂停模拟成交；100股只作情景估算假设，真实每手可能不同"
             : "100股一手"
+    }
+    /// 已确认每手股数时的一手说明；未确认返回暂停原因（不静默）
+    static func lotNote(stock: StockRef, confirmedLotSize: Int?) -> String {
+        if stock.market == .a { return "100股一手" }
+        if let n = confirmedLotSize, n > 0 {
+            return "每手\(n)股（已由你确认）"
+        }
+        return "交易单位待核实：\(stock.name)（\(stock.displayCode)）每手股数未确认，已暂停该股模拟成交和信号调仓；请在个股详情确认每手股数后再成交（100股只作情景估算，不进正式模拟账）"
+    }
+    static func hkFeeBreakdown(amount: Double) -> HKFeeBreakdown {
+        func toCent(_ v: Double) -> Double { ((v + 1e-9) * 100).rounded() / 100 }
+        let a = max(0, amount)
+        return HKFeeBreakdown(
+            amount: a,
+            commission: toCent(max(5, a * 0.00025)),
+            stamp: a > 0 ? (a * 0.001 - 1e-9).rounded(.up) : 0,
+            sfc: toCent(a * 0.000027),
+            afrc: toCent(a * 0.0000015),
+            hkex: toCent(a * 0.0000565),
+            ccass: toCent(a * 0.000042))
     }
     static func fee(amount: Double, buy: Bool, market: StockMarket, isETF: Bool) -> Double {
         switch market {
@@ -142,22 +163,39 @@ enum MarketRules {
             let stamp = (!buy && !isETF) ? amount * 0.0005 : 0
             return commission + transfer + stamp
         case .hk:
-            // 计至仙：四舍五入到分（加极小量抵浮点误差）；印花税向上取整至港元
-            func toCent(_ v: Double) -> Double { ((v + 1e-9) * 100).rounded() / 100 }
-            let commission = toCent(max(5, amount * 0.00025))
-            let stamp = (amount * 0.001 - 1e-9).rounded(.up)
-            let levies = toCent(amount * 0.000027)      // 证监会交易征费0.0027%
-                + toCent(amount * 0.0000015)            // 会财局征费0.00015%
-                + toCent(amount * 0.0000565)            // 港交所交易费0.00565%
-                + toCent(amount * 0.000042)             // CCASS交收费0.0042%
-            return commission + stamp + levies
+            return hkFeeBreakdown(amount: amount).total
         }
     }
     static func feeNote(market: StockMarket) -> String {
         market == .hk
-            ? "港股费用（每边）：佣金0.025%最低5港元计至仙 + 印花税0.1%双边向上取整至港元 + 证监会0.0027%/会财局0.00015%/港交所0.00565%/CCASS0.0042%各计至仙（10万港元约137.70港元）；各券商佣金/平台费不同、以券商为准，不含滑点与汇率换算"
+            ? "港股费用（单边口径，买和卖各收一次）：佣金max(5港元, 0.025%)计至仙 + 印花税0.1%双边向上取整至港元 + 证监会0.0027%/会财局0.00015%/港交所0.00565%/CCASS0.0042%各计至仙。137.70港元只是10万港元单边模型示例、不是通用费率（小额如100港元单边6.01港元、1500港元单边7.18港元，最低佣金和印花税进位占比更高）；各券商佣金/平台费不同、以券商为准，不含滑点与汇率换算"
             : "佣金0.025%最低5元 + 过户费0.001%（ETF免），卖出印花税0.05%（ETF免），不含滑点"
     }
+}
+
+/// 港股单边费用分项（可核对）：每一项单独计至仙/向上取整后相加，
+/// 与空间逐项一致。往返费用 = 买入单边 + 卖出单边（金额不同分别算）。
+struct HKFeeBreakdown {
+    var amount: Double
+    var commission: Double  // max(5, 0.025%) 计至仙
+    var stamp: Double       // 0.1% 双边，向上取整至港元
+    var sfc: Double         // 证监会 0.0027% 计至仙
+    var afrc: Double        // 会财局 0.00015% 计至仙
+    var hkex: Double        // 港交所 0.00565% 计至仙
+    var ccass: Double       // CCASS 0.0042% 计至仙
+    var total: Double { commission + stamp + sfc + afrc + hkex + ccass }
+    private func m(_ v: Double) -> String { String(format: "%.2f", v) }
+    var lines: [String] {
+        ["成交金额 \(m(amount))港元（单边）",
+         "佣金 max(5港元, 0.025%) 计至仙：\(m(commission))港元",
+         "印花税 0.1%（双边，向上取整至港元）：\(m(stamp))港元",
+         "证监会交易征费 0.0027% 计至仙：\(m(sfc))港元",
+         "会财局征费 0.00015% 计至仙：\(m(afrc))港元",
+         "港交所交易费 0.00565% 计至仙：\(m(hkex))港元",
+         "CCASS交收费 0.0042% 计至仙：\(m(ccass))港元",
+         "单边合计：\(m(total))港元（买和卖各收一次，往返为两边相加）"]
+    }
+    var summary: String { lines.joined(separator: "；") }
 }
 
 struct Quote: Identifiable {
@@ -282,17 +320,24 @@ struct PriceAlert: Codable, Identifiable {
     var enabled: Bool = true
     var armed: Bool = true      // 是否布防中（触发后 false，回另一侧或重开才 true）
     var triggerCount: Int = 0
+    var expiresAt: Date? = nil       // 规则到期时间（nil=不过期）；旧备份无此字段
+    var lastCheckedAt: Date? = nil   // 最近一次前台检查时间；旧备份无此字段
+    var stateNote: String? = nil     // 最近状态原因（数据异常暂停/规则到期/条件不再满足）
     var stockId: String { "\(market.rawValue):\(code)" }
     var displayCode: String { market == .hk ? "\(code).HK" : code }
     enum CodingKeys: String, CodingKey {
-        case id, code, name, market, direction, targetPrice, enabled, armed, triggerCount
+        case id, code, name, market, direction, targetPrice, enabled, armed, triggerCount, expiresAt, lastCheckedAt, stateNote
     }
     init(id: UUID = UUID(), code: String, name: String, market: StockMarket = .a,
          direction: String, targetPrice: Double, enabled: Bool = true,
-         armed: Bool = true, triggerCount: Int = 0) {
+         armed: Bool = true, triggerCount: Int = 0,
+         expiresAt: Date? = nil, lastCheckedAt: Date? = nil,
+         stateNote: String? = nil) {
         self.id = id; self.code = code; self.name = name; self.market = market
         self.direction = direction; self.targetPrice = targetPrice
         self.enabled = enabled; self.armed = armed; self.triggerCount = triggerCount
+        self.expiresAt = expiresAt; self.lastCheckedAt = lastCheckedAt
+        self.stateNote = stateNote
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -305,6 +350,9 @@ struct PriceAlert: Codable, Identifiable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         armed = try c.decodeIfPresent(Bool.self, forKey: .armed) ?? true
         triggerCount = try c.decodeIfPresent(Int.self, forKey: .triggerCount) ?? 0
+        expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
+        lastCheckedAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
+        stateNote = try c.decodeIfPresent(String.self, forKey: .stateNote)
     }
 }
 
@@ -320,6 +368,8 @@ struct BackupPayload: Codable {
     var theme: String
     var holdings: [Position]? = nil
     var priceAlerts: [PriceAlert]? = nil
+    /// 已确认港股每手股数（键 HK:00700）；旧备份无此字段=nil，全部按未确认处理
+    var hkLotSizes: [String: Int]? = nil
 }
 
 struct NewsItem: Identifiable {
@@ -330,6 +380,8 @@ struct NewsItem: Identifiable {
     var body: String? = nil         // 公告正文（专题源通常只给标题，拿不到为 nil）
     var stockName: String = ""
     var stockCode: String = ""
+    var source: String = ""          // 来源标注（官方/专题），界面同显
+    var official: Bool = false       // 巨潮/交易所官方披露
 }
 
 enum Store {

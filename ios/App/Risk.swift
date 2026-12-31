@@ -1,7 +1,8 @@
 import Foundation
 
 // MARK: - 仓位风险计算：只算“最多能买多少不超风险预算”，不作买卖建议
-// A股100股一手、港股每手按100股保守口径取整；费用计入风险与资金占用。
+// A股100股一手；港股已确认每手按确认值，未确认时100股只作明确标注的情景估算
+// （保守口径假设），与正式模拟账分开、绝不驱动模拟成交。费用计入风险与资金占用。
 
 struct PositionSizeResult {
     var lots: Int
@@ -23,7 +24,8 @@ enum PositionSizer {
                           riskPct: Double? = nil, entryPrice: Double,
                           invalidationPrice: Double? = nil,
                           volatilityPct: Double? = nil,
-                          market: StockMarket, isETF: Bool = false) -> PositionSizeResult? {
+                          market: StockMarket, isETF: Bool = false,
+                          confirmedLotSize: Int? = nil) -> PositionSizeResult? {
         guard totalCapital > 0, entryPrice > 0 else { return nil }
         let budget = riskAmount ?? riskPct.map { totalCapital * $0 / 100 } ?? 0
         guard budget > 0 else { return nil }
@@ -36,7 +38,7 @@ enum PositionSizer {
             return nil
         }
         guard invalid < entryPrice else { return nil }
-        let lot = MarketRules.lotSize(market: market)
+        let lot = (market == .hk ? confirmedLotSize : nil) ?? MarketRules.lotSize(market: market)
         let perShareRisk = entryPrice - invalid
         // 先按风险粗算手数，再逐手下调直到资金与风险（含费用）都装得下
         var lots = Int(budget / (perShareRisk * Double(lot)))
@@ -53,14 +55,14 @@ enum PositionSizer {
                     lots: lots, shares: shares, amount: amount, buyFee: buyFee,
                     totalCost: amount + buyFee, lossAtInvalidation: loss,
                     riskBudget: budget,
-                    note: "按\(market.displayName)\(lot)股一手取整\(market == .hk ? "（港股每手保守口径，真实每手可能不同）" : "")，费用估算已计入\(market == .hk ? "（港股按统一口径估算：佣金最低5港元、印花税双边向上取整、征费各计至仙）" : "")。只是仓位上限测算，不是买卖建议；实际亏损可能超过失效价测算（跳空/停牌/滑点）。")
+                    note: "\(market == .hk && confirmedLotSize == nil ? "情景估算（假设100股一手、保守口径，真实每手可能不同；每手未确认，与正式模拟账分开，不驱动模拟成交）：" : "")按\(market.displayName)\(lot)股一手取整\(market == .hk && confirmedLotSize != nil ? "（每手已由你确认）" : "")，费用估算已计入\(market == .hk ? "（港股按统一口径估算：佣金最低5港元、印花税双边向上取整、征费各计至仙）" : "")。只是仓位上限测算，不是买卖建议；实际亏损可能超过失效价测算（跳空/停牌/滑点）。")
             }
             lots -= 1
         }
         return PositionSizeResult(
             lots: 0, shares: 0, amount: 0, buyFee: 0, totalCost: 0,
             lossAtInvalidation: 0, riskBudget: budget,
-            note: "按这个风险预算连一手都装不下（\(lot)股一手取整、费用计入后超预算或超总资金）。只是测算，不是买卖建议。")
+            note: "\(market == .hk && confirmedLotSize == nil ? "情景估算（假设100股一手，与正式模拟账分开）：" : "")按这个风险预算连一手都装不下（\(lot)股一手取整、费用计入后超预算或超总资金）。只是测算，不是买卖建议。")
     }
 }
 

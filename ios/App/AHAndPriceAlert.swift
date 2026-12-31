@@ -114,6 +114,21 @@ enum PriceAlertEngine {
         return (a, false)
     }
 
+    /// 失效/未触发三类原因分开说：数据异常暂停 / 规则到期 / 条件不再满足。
+    /// 前两类在评估时写入 stateNote；这里处理行情正常时的第三类与布防状态。
+    static func stateNote(alert: PriceAlert, price: Double) -> String {
+        if !alert.enabled { return "已关闭" }
+        let crossed = alert.direction == "高于" ? price >= alert.targetPrice
+                                                : price <= alert.targetPrice
+        if alert.armed && crossed { return "已触发，进提醒中心" }
+        if !alert.armed && crossed {
+            return "条件不再满足布防要求：已触发过且价格还在提醒价另一侧外，回到另一侧才重新布防"
+        }
+        if !alert.armed && !crossed { return "已重新布防，等价格再次到提醒价" }
+        return "布防中：条件还没满足（现价还没\(alert.direction)提醒价）"
+    }
+    static let foregroundNote = "价格提醒仅在App前台刷新/检查时触发（盘中前台约每分钟查一次，下拉刷新也会查）；App在后台或被关掉时可能不提醒，不保证即时送达。"
+
     static func reminderText(alert: PriceAlert, price: Double) -> String {
         "价格提醒：\(alert.name)（\(alert.displayCode)）现价 \(String(format: "%.3f", price))\(alert.market.currencyName)，已\(alert.direction)你设的 \(String(format: "%.3f", alert.targetPrice))\(alert.market.currencyName)。只是提醒，不作买卖建议。"
     }
@@ -213,7 +228,13 @@ struct PriceAlertsCard: View {
     var body: some View {
         SpaceCard {
             CardTitle(title: "自定义价格提醒",
-                      sub: "行情新鲜且双源校验通过才触发，过期/冲突不触发")
+                      sub: "仅App前台刷新/检查时触发，后台可能不提醒")
+            Text(PriceAlertEngine.foregroundNote)
+                .font(.caption).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("最近检查：\(DataFreshness.timeText(vm.priceAlertLastCheckedAt ?? mine.compactMap(\.lastCheckedAt).max()))（没检查过显示未知）。没触发分三类：数据异常暂停（行情过期/冲突/没拉到，恢复后自动再查、不用重建）/ 规则到期（到设定到期时间自动结束）/ 条件不再满足（已触发过、价格没回到另一侧重新布防）。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if mine.isEmpty {
                 Text(stock == nil
                      ? "还没有价格提醒。去自选个股详情里设高于/低于提醒价。"
@@ -226,9 +247,12 @@ struct PriceAlertsCard: View {
                         Text("\(alert.name)（\(alert.displayCode)）\(alert.direction) \(String(format: "%.3f", alert.targetPrice))\(alert.market.currencyName)")
                             .font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(alert.enabled
-                             ? (alert.armed ? "布防中" : "已触发过，价格回到另一侧后重新布防")
-                             : "已关闭")
+                        Text(alert.stateNote ?? (alert.enabled
+                             ? (alert.armed ? "布防中" : "条件不再满足布防要求：已触发过，价格回到另一侧后重新布防")
+                             : "已关闭"))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("最近检查：\(DataFreshness.timeText(alert.lastCheckedAt))\(alert.expiresAt.map { " · 到期 \(DataFreshness.timeText($0))" } ?? "")")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
@@ -263,7 +287,7 @@ struct PriceAlertsCard: View {
                     Button("添加") { add(stock: stock) }.font(.body.bold())
                 }
                 if let q = vm.quotes[stock.id] {
-                    Text("现价 \(String(format: "%.3f", q.price))\(stock.market.currencyName)（\(q.source) · \(q.crossNote)，行情截至 \(DataFreshness.timeText(q.quoteTime))）。触发后不重复提醒，价格回到另一侧重新布防；可关可删。")
+                    Text("现价 \(String(format: "%.3f", q.price))\(stock.market.currencyName)（\(q.source) · \(q.crossNote)，行情截至 \(DataFreshness.timeText(q.quoteTime))）。仅App前台刷新/检查时触发，后台可能不提醒；触发后不重复提醒，价格回到另一侧重新布防；可关可删。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

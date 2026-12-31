@@ -274,6 +274,12 @@ struct HoldingsView: View {
                     ForEach(s.rows) { row in
                         HoldingRowView(row: row)
                     }
+                    Text(PortfolioRisk.assess(summary: s).note).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(PortfolioRisk.assess(summary: s).lines) { line in
+                        Text("\(line.name)：占\(String(format: "%.1f%%", line.weightPct))\(line.distanceToCostPct.map { "，距成本 \(pctText($0))" } ?? "，距成本暂无现价")")
+                            .font(.caption).foregroundStyle(t.dim)
+                    }
                     Text("浮盈亏未扣卖出费用；现价为延迟行情。占比是占同币种已计价市值。")
                         .font(.caption).foregroundStyle(t.dim)
                 }
