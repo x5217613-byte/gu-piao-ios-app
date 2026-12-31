@@ -224,6 +224,7 @@ struct AHPremiumCard: View {
     }
 
     private func load(counterpart: StockRef) async {
+        guard vm.allowsNetwork else { loaded = true; return }
         if vm.quotes[counterpart.id] == nil,
            let batch = try? await QuoteService.quotes(for: [counterpart]) {
             counterpartQuote = batch.quotes.first

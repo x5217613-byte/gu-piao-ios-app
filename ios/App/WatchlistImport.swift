@@ -195,7 +195,7 @@ return (found, nameOnly)
 struct WatchlistImportView: View {
 @EnvironmentObject var vm: AppViewModel
 @Environment(\.dismiss) private var dismiss
-@AppStorage("appTheme") private var raw = AppTheme.navy.rawValue
+@AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
 @State private var pickerItems: [PhotosPickerItem] = []
 @State private var images: [UIImage] = []
 @State private var candidates: [ImportCandidate] = []
@@ -209,7 +209,7 @@ let t = AppTheme.current(raw)
 NavigationStack {
 PageScroll {
 SpaceCard {
-CardTitle(title: "截图导入自选", sub: "选自选/持仓截图，自动识别")
+CardTitle(title: "截图导入自选", sub: "Vision本地识别 · 逐项手工核对")
 PhotosPicker(selection: $pickerItems, maxSelectionCount: 5, matching:.images) {
 HStack(spacing: 8) {
 Image(systemName: "photo.on.rectangle")
@@ -222,7 +222,7 @@ Image(systemName: "chevron.right").foregroundStyle(t.dim)
 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.border))
 }
 .foregroundStyle(.primary)
-Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。港股认带HK标记或5位代码（如00700、700.HK），纯短数字不猜、可能漏认，请核对。识别在手机本地完成，图片不上传；只有名称时用东财专题搜索反查代码（延迟，许可未确认）。")
+Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。港股认带HK标记或5位代码（如00700、700.HK），纯短数字不猜、可能漏认，请核对。识别在手机本地完成，图片不上传；只有名称时必须手工核对代码；本页面不上传图片或识别文字。")
 .font(.footnote).foregroundStyle(t.dim)
 if busy {
 HStack(spacing: 10) {
@@ -249,25 +249,20 @@ Text(message).font(.subheadline).foregroundStyle(t.dim)
 if !candidates.isEmpty {
 SpaceCard {
 CardTitle(title: "识别到 \(candidates.count) 只", sub: "勾选要导入的")
-ForEach($candidates) { $cand in
-Toggle(isOn: $cand.selected) {
-HStack(spacing: 8) {
-VStack(alignment:.leading, spacing: 2) {
-Text(cand.name).font(.body.bold())
-.fixedSize(horizontal: false, vertical: true)
-Text("\(cand.displayCode) · \(cand.market.badge)").font(.caption).foregroundStyle(t.dim)
+ForEach(candidates.indices, id: \.self) { index in
+VStack(alignment: .leading, spacing: 8) {
+Toggle(candidates[index].name.isEmpty ? "待核对名称" : candidates[index].name, isOn: $candidates[index].selected)
+.disabled(vm.watchlist.contains { $0.id == candidates[index].id } || !StockCodeParser.isValid(code: candidates[index].code, market: candidates[index].market))
+Picker("市场", selection: $candidates[index].market) {
+Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk)
 }
-Spacer()
-if cand.already {
-Text("已在自选").font(.caption).foregroundStyle(t.dim)
-.padding(.horizontal, 8).padding(.vertical, 3)
-.overlay(Capsule().strokeBorder(t.border))
+TextField("核对代码", text: $candidates[index].code).autocorrectionDisabled()
+TextField("核对名称", text: $candidates[index].name)
+Text("修改后请重新勾选；代码和市场不匹配不得加入").font(.caption).foregroundStyle(t.dim)
 }
-}
-}
-.disabled(cand.already)
-.padding(12).background(t.surface2)
-.clipShape(RoundedRectangle(cornerRadius: 12))
+.onChange(of: candidates[index].code) { _ in candidates[index].selected = false }
+.onChange(of: candidates[index].market) { _ in candidates[index].selected = false }
+.padding(12).background(t.surface2).clipShape(RoundedRectangle(cornerRadius: 12))
 }
 Button {
 importSelected()
@@ -313,17 +308,10 @@ pickerItems = [] // 清空选择，同一张图也能重新选一次
 let existing = Set(vm.watchlist.map(\.id))
 let parsed = WatchlistOCR.parse(lines: lines, existing: existing)
 var out = parsed.found
-// 只有名称的，逐个用搜索接口反查代码；查不到的跳过并计数
-var unresolved = 0
+// Names without a code stay unconfirmed; neither image nor extracted text is sent to a service.
+let unresolved = parsed.nameOnly.count
 for name in parsed.nameOnly {
-if let ref = await QuoteService.searchStock(name) {
-guard !out.contains(where: { $0.id == ref.id}) else { continue}
-let already = existing.contains(ref.id)
-out.append(ImportCandidate(code: ref.code, name: ref.name, market: ref.market,
-selected: !already, already: already))
-} else {
-unresolved += 1
-}
+out.append(ImportCandidate(code: "", name: name, selected: false))
 }
 candidates = out
 busy = false
@@ -332,7 +320,7 @@ message = "有 \(loadFailed) 张图读不出来，换一张截图再试。"
 } else if out.isEmpty {
 message = "没识别到股票。换一张包含股票代码或名称的自选列表截图再试，图别太糊。"
 } else if unresolved > 0 {
-message = "有 \(unresolved) 个名称没查到对应代码，已跳过；其余勾选后点导入。"
+message = "有 \(unresolved) 项只有名称，请手工核对市场和代码后勾选；图片和识别文字均未上传。"
 } else {
 message = "核对一下，没认错就点导入。"
 }
@@ -340,11 +328,11 @@ message = "核对一下，没认错就点导入。"
 
 private func importSelected() {
 let existing = Set(vm.watchlist.map(\.id))
-let toAdd = candidates.filter { $0.selected && !$0.already && !existing.contains($0.id)}
-guard !toAdd.isEmpty else { return}
-guard vm.commitLedger(change: { state in
-    state.watchlist += toAdd.map { StockRef(code: $0.code, name: $0.name, market: $0.market) }
-}) else { message = vm.ledgerError ?? "未导入"; return }
+let toAdd: [StockRef]
+do { toAdd = try WatchlistConfirmation.additions(candidates, existing: existing) }
+catch { message = "存在未核对代码、名称或重复项，整批未加入"; return }
+guard !toAdd.isEmpty else { return }
+guard vm.commitLedger(change: { state in state.watchlist += toAdd }) else { message = vm.ledgerError ?? "未导入"; return }
 let added = Set(toAdd.map(\.id))
 candidates = candidates.map { c in
 var c = c

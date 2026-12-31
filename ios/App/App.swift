@@ -1069,10 +1069,10 @@ struct ContentView: View {
         let theme = AppTheme.current(raw)
         TabView(selection: $tab) {
             HomeView(tab: $tab).tabItem { Label("首页", systemImage: "house") }.tag(0)
-            WatchlistView().tabItem { Label("自选", systemImage: "star") }.tag(1)
+            WatchlistLandingPage().tabItem { Label("自选", systemImage: "star") }.tag(1)
             BacktestView().tabItem { Label("回测", systemImage: "chart.line.uptrend.xyaxis") }.tag(2)
             AccountListPage().tabItem { Label("模拟", systemImage: "wallet.pass") }.tag(3)
-            MoreView().tabItem { Label("更多", systemImage: "person.crop.circle") }.tag(4)
+            MoreLandingPage().tabItem { Label("更多", systemImage: "person.crop.circle") }.tag(4)
                 .badge(vm.reminders.filter { !$0.read }.count)
         }
         .tint(theme.accent)
@@ -1104,14 +1104,14 @@ struct HomeView: View {
                     HStack(spacing: 10) {
                         Text(DataFreshness.dateText())
                             .font(.system(size: 22, weight: .bold))
-                        Text("A股 · \(DataFreshness.marketStatusText(market: .a).replacingOccurrences(of: "A股", with: ""))")
+                        Text(DataFreshness.marketStatusText(market: glanceMarket))
                             .font(UIStyle.secondaryFont.weight(.medium))
                             .foregroundStyle(t.infoText)
                             .padding(.horizontal, 12).padding(.vertical, 5)
                             .background(t.infoBg).clipShape(Capsule())
                         Spacer()
                     }
-                    Text("港股 · \(DataFreshness.marketStatusText(market: .hk).replacingOccurrences(of: "港股", with: ""))　行情截至 \(DataFreshness.timeText(vm.quoteTime))")
+                    Text("来源时间 \(DataFreshness.timeText(vm.quoteTime)) · 最近抓取 \(DataFreshness.timeText(vm.updatedAt))")
                         .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
                 }
                 .padding(.top, 4)

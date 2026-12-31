@@ -1,0 +1,249 @@
+import SwiftUI
+import Charts
+
+enum StockDetailSection: Int, CaseIterable, Identifiable {
+    case overview, announcements, research
+    var id: Int { rawValue }
+    var title: String { ["概览", "公告", "研究"][rawValue] }
+}
+struct StockDetailView: View {
+    @EnvironmentObject var vm: AppViewModel
+    let stock: StockRef
+    @State private var section: StockDetailSection
+    @State private var lines: [KLine] = []
+    @State private var announcements: [NewsItem] = []
+    @State private var note = ""
+    @State private var loading = false
+    init(stock: StockRef, section: StockDetailSection = .overview) { self.stock = stock; _section = State(initialValue: section) }
+    var body: some View {
+        AppPage(title: "个股详情") {
+            SpaceCard {
+                Text(stock.name).font(.title2.weight(.semibold))
+                Text("\(stock.displayCode) · \(stock.market.badge)").font(.subheadline).foregroundStyle(.secondary)
+                if let q = vm.quotes[stock.id], let price = QuoteValidation.currentPrice(q) {
+                    Text(String(format: "%.3f", price)).font(.largeTitle.weight(.semibold)).monospacedDigit()
+                    ChangePill(pct: q.changePct)
+                    Text(q.crossNote).font(.caption)
+                    PageEvidenceLine(sourceTime: DataFreshness.timeText(q.quoteTime), fetchedAt: q.fetchedAt)
+                } else {
+                    Text("—").font(.largeTitle)
+                    DataStateView(state: vm.quotes[stock.id]?.crossNote.contains("冲突") == true ? .conflict : .expired,
+                        title: "有效当前价不可用", detail: "相关信号和成交不能用旧参考绕过。")
+                }
+                if let q = vm.quotes[stock.id], !q.referenceQuotes.isEmpty {
+                    DisclosureGroup("两源原始参考（不可成交）") {
+                        ForEach(Array(q.referenceQuotes.enumerated()), id: \.offset) { _, ref in Text("\(ref.source) · \(QuoteValidation.priceText(ref.price)) · \(DataFreshness.timeText(ref.time))") }
+                    }
+                }
+            }
+            Picker("详情", selection: $section) { ForEach(StockDetailSection.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+            if section == .overview { overview }
+            if section == .announcements { announcementList }
+            if section == .research { research }
+            if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
+        }.task(id: section) { await load() }.refreshable { await load() }
+    }
+    private var overview: some View {
+        Group {
+            SpaceCard {
+                Text("历史收盘走势").font(.headline)
+                if lines.count > 1 {
+                    Chart(Array(lines.enumerated()), id: \.offset) { index, line in LineMark(x: .value("交易日", index), y: .value("收盘", line.close)) }.frame(height: 170)
+                    Text("\(lines.first?.date ?? "") — \(lines.last?.date ?? "") · 日K收盘，不是分钟分时或未来曲线").font(.caption).foregroundStyle(.secondary)
+                } else { DataStateView(state: loading ? .loading : .empty, title: "历史走势资料不足", detail: "取得真实历史数据后再绘制。") }
+                if let q = vm.quotes[stock.id], DataFreshness.canTrigger(q), let signal = vm.signals.first(where: { $0.stock.id == stock.id }) { Text(signal.reason); Text(signal.limitation).font(.caption) }
+                else { Text("可用规则依据不足，不产生新结论。").foregroundStyle(.secondary) }
+            }
+            SpaceCard {
+                NavigationLink { StockHealthPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "heart.text.square", title: "个股体检", sub: "五项事实，不给综合荐股分") }
+                NavigationLink { StockPositionRiskPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "shield", title: "仓位风险", sub: "对应账户现金计入分母") }
+                NavigationLink { BoardLotPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "square.grid.3x3", title: "每手确认", sub: "来源和确认时间") }
+                NavigationLink { PriceAlertCreationPage(stock: stock) } label: { IconRow(icon: "bell", title: "价格提醒", sub: "仅前台检查") }
+            }.buttonStyle(.plain)
+        }
+    }
+    private var announcementList: some View {
+        Group {
+            if stock.market == .hk { DataStateView(state: .empty, title: "港股公告尚未接入", detail: "不拿A股公告冒充，请查港交所披露易原文。") }
+            else if announcements.isEmpty { DataStateView(state: loading ? .loading : .empty, title: "尚无可展示公告", detail: "暂无与抓取失败分别由下方状态说明，不判定利好利空。") }
+            ForEach(announcements) { item in
+                NavigationLink { AnnouncementReadingPage(item: item, stock: stock) } label: {
+                    SpaceCard { IconRow(icon: item.title.contains("更正") ? "arrow.clockwise" : "doc.text", title: item.title, sub: "\(item.time) · \(item.source)") }
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+    private var research: some View {
+        SpaceCard {
+            NavigationLink { StockHealthPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "heart.text.square", title: "个股体检", sub: "真实已支持的五项数据") }
+            NavigationLink { SimilarHistoryPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "chart.line.uptrend.xyaxis", title: "历史相似走势", sub: "实验 · 样本不足20不显示占比") }
+            NavigationLink { RollingResearchPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "arrow.triangle.2.circlepath", title: "滚动样本外验证", sub: "当前仅双均线真实实现") }
+            if AHPremium.pair(for: stock) != nil { NavigationLink { AppPage(title: "AH对照") { AHPremiumCard(stock: stock) } } label: { IconRow(icon: "arrow.left.arrow.right", title: "AH对照", sub: "仅已知配对，核对来源时刻") } }
+            Button("查看报告") {}.disabled(true).frame(minHeight: 48)
+            Text("独立综合研究报告尚未建立；上面的实际研究结果可分别查看，不拼凑成已验证报告。").font(.caption).foregroundStyle(.secondary)
+        }.buttonStyle(.plain)
+    }
+    @MainActor private func load() async {
+        guard vm.allowsNetwork else { return }
+        loading = true; defer { loading = false }
+        if section == .announcements {
+            guard stock.market == .a else { return }
+            if let result = await QuoteService.announcements(for: stock) { announcements = result; note = "" }
+            else { note = "公告请求失败；保留已有公告及其原始时间。" }
+        } else if section == .overview {
+            do { lines = try await QuoteService.klines(for: stock, limit: 250); note = "" }
+            catch { note = "历史日K请求失败；旧结果若存在仅作原日期参考。" }
+        }
+    }
+}
+
+struct AnnouncementReadingPage: View {
+    let item: NewsItem
+    let stock: StockRef
+    var body: some View {
+        AppPage(title: "公告解读") {
+            SpaceCard { Text(item.title).font(.title3.weight(.semibold)); Text("\(stock.name) · \(item.time)"); Text(item.source).font(.caption) }
+            SpaceCard {
+                Label("已知事实", systemImage: "doc.text").font(.headline)
+                Text("公告标题：\(item.title)")
+                if let body = item.body, !body.isEmpty {
+                    let reading = AnnouncementInterpreter.read(title: item.title, body: body, stockName: stock.name, date: item.time)
+                    Text(reading.what); Text(reading.amountsDates)
+                    Text("规则化整理，核对原文；不是人工核实摘要。").font(.caption).foregroundStyle(.secondary)
+                } else { Text("尚未取得或解析公告正文，仅能确认来源提供的标题与日期，不补造正文摘要。") }
+            }
+            SpaceCard { Label("尚不确定", systemImage: "exclamationmark.circle").font(.headline); Text("统计范围、执行细节及后续影响需查原文与后续披露，不给涨跌判断。") }
+            if let url = URL(string: item.url), ["https", "http"].contains(url.scheme ?? "") { Link("查看原文", destination: url).buttonStyle(.borderedProminent).frame(minHeight: 48) }
+            else { DataStateView(state: .empty, title: "原文链接未提供", detail: "不编造链接，请查交易所或公司披露。") }
+        }
+    }
+}
+
+struct StockHealthPage: View {
+    @EnvironmentObject var vm: AppViewModel
+    let context: StockPageContext
+    @State private var lines: [KLine] = []
+    @State private var pe: Double?
+    @State private var pb: Double?
+    @State private var roe: Double?
+    @State private var fetchedAt: Date?
+    @State private var note = ""
+    var body: some View {
+        AppPage(title: "个股体检") {
+            Text(context.stock.name).font(.title2.weight(.semibold))
+            SpaceCard {
+                let closes = lines.map(\.close)
+                IconRow(icon: "chart.line.uptrend.xyaxis", title: "趋势", sub: closes.count >= 60 ? "最新收盘\(String(format: "%.3f", closes.last ?? 0))；20日均线\(String(format: "%.3f", closes.suffix(20).reduce(0, +) / 20))" : "历史不足60日，暂无趋势依据", chevron: false)
+                IconRow(icon: "speedometer", title: "动量", sub: closes.count > 20 && closes[closes.count - 21] > 0 ? "近20日变化\(pctText(((closes.last ?? 0) / closes[closes.count - 21] - 1) * 100))" : "历史资料不足", chevron: false)
+                IconRow(icon: "tag", title: "估值", sub: "PE \(pe.map { String(format: "%.2f", $0) } ?? "资料不足") · PB \(pb.map { String(format: "%.2f", $0) } ?? "资料不足")", chevron: false)
+                IconRow(icon: "building.2", title: "盈利资料", sub: roe.map { "ROE \(String(format: "%.2f%%", $0))；报告期未提供" } ?? "ROE资料不足，不填中性分", chevron: false)
+                IconRow(icon: "waveform.path", title: "波动风险", sub: HealthFacts.volatilityPct(closes).map { "历史日收益年化波动\(String(format: "%.1f%%", $0))（252日假设，非预测）" } ?? "历史资料不足，不推断未来回撤或行业排名", chevron: false)
+            }
+            PageEvidenceLine(sourceTime: lines.last?.date ?? "未知", fetchedAt: fetchedAt)
+            Text("估值和ROE的源日期未提供，不把日K日期当财报日期；无综合荐股分。").font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup("查看计算依据") { Text("趋势仅使用历史收盘及20/60日均线；动量为最近20个交易日收盘比值。PE/PB/ROE直接来自已有专题接口，缺失不补分。") }
+            if !note.isEmpty { Text(note).foregroundStyle(.secondary) }
+        }.task { await load() }
+    }
+    private func load() async {
+        guard vm.allowsNetwork else { return }
+        do { lines = try await QuoteService.klines(for: context.stock, limit: 250); fetchedAt = Date() }
+        catch { note = "历史数据请求失败，已有结果保留原时刻。" }
+        let value = await QuoteService.valuation(for: context.stock); pe = value.pe; pb = value.pb; roe = value.roe
+    }
+}
+
+struct SimilarHistoryPage: View {
+    @EnvironmentObject var vm: AppViewModel
+    let context: StockPageContext
+    @State private var result: TrendAssessment?
+    @State private var note = ""
+    var body: some View {
+        AppPage(title: "历史相似走势") {
+            Label("实验 · 之后5个交易日", systemImage: "flask")
+            Text(context.stock.name).font(.title2.weight(.semibold))
+            if let result {
+                SpaceCard { Text(result.headlineText).font(.headline); Text(result.basis); Text("数据截至 \(result.asOf)"); Text(result.invalidation) }
+                Text(result.summaryText).font(.subheadline)
+            } else { DataStateView(state: .empty, title: "历史样本资料不足", detail: "至少需要可用历史与完整后续观察窗口；样本不足20不给占比。") }
+            Text("仅用各历史时点以前数据定义相似条件，不画未来延长线；历史占比不是预测。").font(.caption).foregroundStyle(.secondary)
+            if !note.isEmpty { Text(note) }
+        }.task {
+            guard vm.allowsNetwork else { return }
+            do { let lines = try await QuoteService.klines(for: context.stock, limit: 750); result = TrendProbability.assess(closes: lines.map(\.close), asOf: lines.last?.date ?? "", blockedReason: TrendProbability.blockReason(quote: vm.quotes[context.stock.id])) }
+            catch { note = "历史请求失败，不生成占比。" }
+        }
+    }
+}
+
+struct BoardLotPage: View {
+    @EnvironmentObject var vm: AppViewModel
+    let context: StockPageContext
+    @State private var shares = ""
+    @State private var message = ""
+    var body: some View {
+        AppPage(title: "每手确认") {
+            Text(context.stock.name).font(.title2.weight(.semibold))
+            if context.stock.market == .a { Text("A股交易规则固定单位，当前无港股每手确认操作。") }
+            else {
+                SpaceCard {
+                    let lot = vm.ledger?.state.lots[context.stock.id]
+                    Text(vm.confirmedLotSize(for: context.stock).map { "已确认每手\($0)股" } ?? "每手尚未确认，相关模拟暂停")
+                    Text(lot?.source == .officialVerified ? "官方核实来源" : lot?.source == .userConfirmed ? "用户确认，不等于官方核实" : "来源尚未核实")
+                    Text("确认时间：\(DataFreshness.timeText(lot?.confirmedAt ?? lot?.verifiedAt))").font(.caption)
+                    TextField("每手股数（股）", text: $shares).keyboardType(.numberPad)
+                    Button("确认每手股数") {
+                        guard let value = Int(shares), value > 0 else { message = "请填写有效股数；空值不等于撤销"; return }
+                        message = vm.confirmLotSize(stock: context.stock, shares: value)
+                    }.buttonStyle(.borderedProminent).frame(minHeight: 48)
+                    if vm.confirmedLotSize(for: context.stock) != nil { Button("撤销已有确认", role: .destructive) { message = vm.confirmLotSize(stock: context.stock, shares: nil) }.frame(minHeight: 48) }
+                }
+                Text("不默认100股；\(HKLotAutoVerify.notConnectedNote)").font(.caption).foregroundStyle(.secondary)
+            }
+            Text(message)
+        }
+    }
+}
+
+struct StockPositionRiskPage: View {
+    @EnvironmentObject var vm: AppViewModel
+    let context: StockPageContext
+    var body: some View {
+        AppPage(title: "个股仓位风险") {
+            Text(context.stock.name).font(.title2.weight(.semibold))
+            let accounts = vm.accounts.filter { $0.positions.contains { $0.id == context.stock.id } }
+            if accounts.isEmpty { DataStateView(state: .empty, title: "未在模拟账户持有", detail: "不以独立持仓或手填总资金冒充账户占比。") }
+            ForEach(accounts) { account in
+                SpaceCard {
+                    Text(account.name).font(.headline)
+                    let total = vm.accountValue(account)
+                    if total.isFinite, total > 0, let q = vm.quotes[context.stock.id], let price = QuoteValidation.currentPrice(q), let position = account.positions.first(where: { $0.id == context.stock.id }) {
+                        let value = price * Double(position.shares)
+                        Text("占含现金总资产 \(String(format: "%.1f%%", value / total * 100))").font(.title2.weight(.semibold))
+                        Text("假设该股跌5%，账户影响约-\(String(format: "%.1f%%", value * 0.05 / total * 100))；仅情景测算，不是预测。")
+                    } else { Text("账户币种待核对或估值覆盖不足，暂不计算精确占比。") }
+                    NavigationLink("查看对应模拟账户") { AccountDetailPage(context: AccountPageContext(accountID: account.id)) }
+                }
+            }
+        }
+    }
+}
+
+struct RollingResearchPage: View {
+    @EnvironmentObject var vm: AppViewModel
+    let context: StockPageContext
+    @State private var result: RollingOOSResult?
+    var body: some View {
+        AppPage(title: "滚动样本外验证") {
+            Text(context.stock.name).font(.title2.weight(.semibold))
+            Text("当前真实支持双均线：训练120日选参，随后60日只验证；窗口向前滚动，验证数据不回流选参。")
+            if let result {
+                Text(result.note)
+                ForEach(Array(result.windows.enumerated()), id: \.offset) { _, window in SpaceCard { Text("训练 \(window.trainRange) · \(window.chosenParams)"); Text("验证 \(window.testRange) · \(pctText(window.testReturnPct))") } }
+            } else { DataStateView(state: .empty, title: "尚无完整验证窗口", detail: "历史不足或请求失败时不拿全样本回测顶替样本外。") }
+        }.task {
+            guard vm.allowsNetwork, let lines = try? await QuoteService.klines(for: context.stock, limit: 750) else { return }
+            result = RollingOutOfSample.dualMAWalkForward(closes: lines.map(\.close), dates: lines.map(\.date), feeRate: context.stock.market == .hk ? Backtester.feeRateHK : 0.0015)
+        }
+    }
+}

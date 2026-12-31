@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 import UniformTypeIdentifiers
 
-struct StockDetailView: View {
+struct LegacyStockDetailView: View {
     @EnvironmentObject var vm: AppViewModel
     let stock: StockRef
     @State private var health: HealthCheck? = nil
@@ -330,6 +330,7 @@ struct StockDetailView: View {
         return Array(weekly.suffix(60))
     }
     private func load() async {
+        guard vm.allowsNetwork else { loading = false; return }
         loading = true
         defer { loading = false }
         if let fresh = await QuoteService.announcements(for: stock) {

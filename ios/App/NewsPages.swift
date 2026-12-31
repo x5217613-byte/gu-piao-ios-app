@@ -82,6 +82,7 @@ struct WeeklyReviewPage: View {
     @EnvironmentObject var vm: AppViewModel
     @State private var selectedID: UUID?
     var now = Date()
+    init(accountID: UUID? = nil, now: Date = Date()) { _selectedID = State(initialValue: accountID); self.now = now }
     private var interval: DateInterval {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!

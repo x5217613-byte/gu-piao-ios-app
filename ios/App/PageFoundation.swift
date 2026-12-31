@@ -1,7 +1,15 @@
 import SwiftUI
 
+enum PrimaryTab: Int, CaseIterable, Identifiable {
+    case home, watch, backtest, paper, more
+    var id: Int { rawValue }
+    var title: String { ["首页", "自选", "回测", "模拟", "更多"][rawValue] }
+    var icon: String { ["house", "star", "chart.line.uptrend.xyaxis", "wallet.pass", "person.crop.circle"][rawValue] }
+}
+
 struct AccountPageContext: Hashable { let accountID: UUID }
 struct StockPageContext: Hashable { let stock: StockRef }
+enum MorePage: String, Hashable { case news, reminders, risk, ah, backup, theme, alerts, about }
 enum NewsPage: String, CaseIterable, Identifiable, Hashable {
     case announcements, sentiment, sectors, billboard, calendar, international, flash, analysis, weekly
     var id: String { rawValue }
@@ -81,5 +89,15 @@ enum WeeklyLedger {
         guard trades.allSatisfy({ $0.fee.isFinite && $0.fee >= 0 }) else { return nil }
         let sum = trades.reduce(0) { $0 + $1.fee }
         return sum.isFinite ? sum : nil
+    }
+}
+enum HealthFacts {
+    static func volatilityPct(_ closes: [Double]) -> Double? {
+        guard closes.count >= 21, closes.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        let returns = zip(closes.dropFirst(), closes).map { $0.0 / $0.1 - 1 }
+        let mean = returns.reduce(0, +) / Double(returns.count)
+        let variance = returns.reduce(0) { $0 + pow($1 - mean, 2) } / Double(returns.count)
+        let result = sqrt(variance) * sqrt(252) * 100
+        return result.isFinite ? result : nil
     }
 }
