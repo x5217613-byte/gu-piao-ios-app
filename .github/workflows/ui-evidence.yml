@@ -1,0 +1,34 @@
+name: Isolated page tests and render evidence
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  page-tests:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate isolated test scheme
+        working-directory: ios
+        run: |
+          xcodegen generate
+          python3 scripts/configure-isolated-test-scheme.py
+      - name: Compile and run all existing tests and isolated candidate render tests
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); c=sorted((r,x["name"],x["udid"]) for r,v in d["devices"].items() if "iOS" in r for x in v if x.get("isAvailable") and x.get("name","").startswith("iPhone")); assert c,"No available iPhone simulator"; print(c[-1][2])')"
+          xcodebuild test -project GuPiao.xcodeproj -scheme GuPiao -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -only-testing:GuPiaoTests -derivedDataPath build-page-tests -resultBundlePath PageTestResults.xcresult CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Upload candidate renders and test results only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-candidate-page-evidence
+          path: |
+            ios/RenderEvidence/
+            ios/PageTestResults.xcresult/
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,112 @@
+import XCTest
+import SwiftUI
+import UIKit
+@testable import GuPiao
+
+private final class DenyFixtureNetwork: URLProtocol {
+    static var attempted = 0
+    override class func canInit(with request: URLRequest) -> Bool { ["http", "https"].contains(request.url?.scheme ?? "") }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.attempted += 1
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() {}
+}
+
+@MainActor
+final class PageRenderingTests: XCTestCase {
+    func testCandidatePagesRenderWithVisibleFixtureLabelsAndNoNetwork() throws {
+        URLProtocol.registerClass(DenyFixtureNetwork.self)
+        defer { URLProtocol.unregisterClass(DenyFixtureNetwork.self) }
+        DenyFixtureNetwork.attempted = 0
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("render-ledger-\(UUID().uuidString)")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "test.render.\(UUID().uuidString)"))
+        let vm = AppViewModel(stateURL: directory.appendingPathComponent("state.json"), defaults: defaults, allowsNetwork: false)
+        let id = UUID(uuidString: "10000000-0000-0000-0000-000000000001")!
+        let stock = StockRef(code: "510300", name: "测试夹具ETF", market: .a)
+        let now = Date()
+        var record = TradeRecord(accountId: id, code: stock.code, name: stock.name, side: "买入（模拟）", shares: 100,
+            price: 10, amount: 1000, fee: 5, cashAfter: 40000, reason: "测试夹具：仅检查视图和原流水展示", quoteTimeText: "测试来源时间")
+        record.createdAt = now.addingTimeInterval(-3600)
+        XCTAssertTrue(vm.commitLedger { state in
+            state.watchlist = [stock]
+            state.accounts = [PaperAccount(id: id, name: "测试夹具账户", cash: 40000, principal: 100000,
+                positions: [Position(code: stock.code, name: stock.name, shares: 6000, cost: 9)], trades: [record])]
+            state.safety = [id: AccountSafetyState(market: .a, currency: "CNY", migration: .confirmed, baselineAt: now)]
+        })
+        var quote = Quote(code: stock.code, name: stock.name, price: 10, changePct: 1, prevClose: 10 / 1.01, volume: 100000,
+            quoteTime: now, fetchedAt: now, source: "测试夹具双源", crossNote: "测试夹具：有效展示，不代表真实行情")
+        quote.open = 10; quote.high = 10; quote.low = 10
+        vm.quotes[stock.id] = quote
+        vm.mood.turnoverYi = 1234; vm.mood.upCount = 100; vm.mood.downCount = 90; vm.mood.poolDate = "测试来源日"
+        vm.boardsTop = [BoardItem(name: "测试夹具板块", changePct: 1.2)]
+        vm.news = [NewsItem(title: "测试夹具快讯，不是真实消息", time: "测试来源时间", source: "测试夹具")]
+        vm.calendar = [CalendarItem(date: "测试日期", title: "测试夹具事项", kind: "预计")]
+        let context = AccountPageContext(accountID: id), stockContext = StockPageContext(stock: stock)
+        let pages: [(String, AnyView, PrimaryTab)] = [
+            ("02-watchlist", AnyView(WatchlistLandingPage()), .watch), ("03-search-add", AnyView(SearchWatchPage()), .watch),
+            ("05-stock-overview", AnyView(StockDetailView(stock: stock)), .watch),
+            ("06-stock-announcements", AnyView(StockDetailView(stock: stock, section: .announcements)), .watch),
+            ("08-stock-research", AnyView(StockDetailView(stock: stock, section: .research)), .watch),
+            ("09-stock-health", AnyView(StockHealthPage(context: stockContext)), .watch),
+            ("10-similar-history", AnyView(SimilarHistoryPage(context: stockContext)), .watch),
+            ("11-stock-position-risk", AnyView(StockPositionRiskPage(context: stockContext)), .watch),
+            ("12-board-lot", AnyView(BoardLotPage(context: StockPageContext(stock: StockRef(code: "00700", name: "测试夹具港股", market: .hk)))), .watch),
+            ("15-walk-forward", AnyView(RollingResearchPage(context: stockContext)), .backtest),
+            ("16-accounts", AnyView(AccountListPage()), .paper), ("17-account-detail", AnyView(AccountDetailPage(context: context)), .paper),
+            ("18-holdings", AnyView(AccountHoldingsPage(context: context)), .paper), ("19-ledger", AnyView(AccountLedgerPage(context: context)), .paper),
+            ("20-trade-review", AnyView(AccountReviewPage(context: context, now: now)), .paper),
+            ("24-more", AnyView(MoreLandingPage()), .more), ("25-news-hub", AnyView(NewsHubPage()), .more),
+            ("26-watch-announcements", AnyView(AnnouncementsView()), .more), ("27-money-sentiment", AnyView(MoodView()), .more),
+            ("28-sector-rotation", AnyView(BoardsView()), .more), ("29-dragon-tiger", AnyView(BillboardView()), .more),
+            ("30-calendar", AnyView(CalendarView()), .more), ("31-international", AnyView(IntlView()), .more),
+            ("32-financial-flash", AnyView(FlashNewsView()), .more), ("33-analysis-summary", AnyView(AnalysisSummaryPage()), .more),
+            ("34-weekly-review", AnyView(WeeklyReviewPage(accountID: id, now: now)), .more),
+            ("36-portfolio-risk", AnyView(AccountRiskReportView(accountID: id)), .paper),
+            ("38-price-alerts", AnyView(GlobalPriceAlertsPage()), .more), ("39-price-alert-create", AnyView(PriceAlertCreationPage(stock: stock)), .more)
+        ]
+        let root = ProcessInfo.processInfo.environment["GUPIAO_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("RenderEvidence")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let oldTheme = UserDefaults.standard.string(forKey: "appThemeGPT")
+        defer { UserDefaults.standard.set(oldTheme, forKey: "appThemeGPT") }
+        for (name, view, tab) in pages {
+            UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
+            try capture(name: name + "--light", view: view, tab: tab, vm: vm, root: root, dark: false, large: false)
+        }
+        UserDefaults.standard.set(AppTheme.obsidian.rawValue, forKey: "appThemeGPT")
+        try capture(name: "25-news-hub--dark", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: true, large: false)
+        UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
+        try capture(name: "25-news-hub--large-type", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true)
+        XCTAssertEqual(DenyFixtureNetwork.attempted, 0, "候选截图不得请求真实网络")
+        print("RENDER_EVIDENCE \(pages.count + 2) PNGs; test fixture only; no visual acceptance claimed")
+    }
+    private func capture(name: String, view: AnyView, tab: PrimaryTab, vm: AppViewModel, root: URL, dark: Bool, large: Bool) throws {
+        let oldWindow = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
+        let content = TabView(selection: .constant(tab.rawValue)) {
+            ForEach(PrimaryTab.allCases) { item in
+                Group {
+                    if item == tab {
+                        NavigationStack { view }
+                            .safeAreaInset(edge: .top) { Text("测试夹具 · 演示数据 · 不是真实行情").font(.caption).padding(6).frame(maxWidth: .infinity).background(Color.yellow.opacity(0.2)) }
+                    } else { Color.clear }
+                }.tabItem { Label(item.title, systemImage: item.icon) }.tag(item.rawValue)
+            }
+        }.environmentObject(vm).environment(\.dynamicTypeSize, large ? .accessibility2 : .large)
+            .preferredColorScheme(dark ? .dark : .light).tint(.blue)
+        let controller = UIHostingController(rootView: content)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first { window = UIWindow(windowScene: scene) }
+        else { window = UIWindow(frame: .zero) }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = controller; window.makeKeyAndVisible()
+        controller.view.frame = window.bounds; controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+        let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        defer { window.isHidden = true; oldWindow?.makeKeyAndVisible() }
+        let data = try XCTUnwrap(image.pngData()); XCTAssertGreaterThan(data.count, 1000)
+        try data.write(to: root.appendingPathComponent(name + ".png"), options: .atomic)
+        let attachment = XCTAttachment(image: image); attachment.name = name + " (test fixture)"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+}
