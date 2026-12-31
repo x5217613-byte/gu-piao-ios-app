@@ -314,17 +314,12 @@ enum QuoteValidation {
 
     private static func isSaneDiagnostic(_ e: Quote, stock: StockRef, now: Date) -> Bool {
         guard !e.fromCache, e.code == stock.code, e.market == stock.market,
-              e.price.isFinite, e.price > 0 else { return false }
-        if let qt = e.quoteTime {
-            var calendar = Calendar(identifier: .gregorian)
+              e.price.isFinite, e.price > 0, let qt = e.quoteTime else { return false }
+        var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        if calendar.startOfDay(for: qt) > calendar.startOfDay(for: now) { return "行情日期在未来" }
-        if qt.timeIntervalSince(now) > 120 { return false }
-            if now.timeIntervalSince(qt) > 10 * 86400 { return false }
-        }
-        return true
+        if calendar.startOfDay(for: qt) > calendar.startOfDay(for: now) { return false }
+        return qt.timeIntervalSince(now) <= 120 && now.timeIntervalSince(qt) <= 10 * 86400
     }
-
     private static func beijingMinutes(_ date: Date) -> Int {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
