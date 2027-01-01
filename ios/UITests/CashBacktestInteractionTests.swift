@@ -56,7 +56,7 @@ final class CashBacktestInteractionTests: XCTestCase {
         let error = app.staticTexts["cash-backtest-error"]
         XCTAssertTrue(error.waitForExistence(timeout: 3))
         XCTAssertTrue(error.label.contains("交易单位未确认"), "Unknown lots must never silently become 100")
-        let advanced = app.buttons["cash-advanced"]
+        let advanced = app.buttons["高级参数与交易假设"]
         for _ in 0..<8 { if advanced.isHittable { break }; app.scrollViews.firstMatch.swipeDown() }
         XCTAssertTrue(advanced.isHittable); advanced.tap()
         replace(app.textFields["cash-lot-size"], with: "10", in: app)

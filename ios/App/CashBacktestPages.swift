@@ -126,7 +126,6 @@ struct BacktestView: View {
                     Text(CashBacktestResult.executionNote).font(.caption)
                     Text("训练120日、验证60日；仅双均线支持现金样本外，每段独立初始资金，使用同一费率、滑点、整手规则，不拼接虚构组合收益。").font(.caption)
                 } label: { Label("高级参数与交易假设", systemImage: "gearshape") }
-                .accessibilityIdentifier("cash-advanced")
             }
             if !message.isEmpty { Text(message).foregroundStyle(.orange).accessibilityIdentifier("cash-backtest-error") }
             Button(busy ? "计算中…" : "开始回测") { editing = false; Task { await run() } }

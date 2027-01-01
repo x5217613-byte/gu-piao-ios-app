@@ -47,7 +47,7 @@ final class EvidenceInteractionTests: XCTestCase {
         let share = app.buttons[title]; reveal(share, app); XCTAssertTrue(share.isEnabled); share.tap()
         let actions = ["Copy", "拷贝", "复制", "Save to Files", "存储到文件", "存储到“文件”"] as NSArray
         let available = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", actions)).firstMatch
-        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "关闭", "Cancel", "取消"] as NSArray)).firstMatch
+        let close = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "header.closeButton", ["close", "Close", "关闭", "Cancel", "取消"] as NSArray)).firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
         capture(app, "\(page)-share--ui-system-open")
         XCTAssertTrue(available.waitForExistence(timeout: 5), "System sheet must expose an available action; none is executed")
