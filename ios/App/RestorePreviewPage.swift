@@ -21,7 +21,8 @@ struct RestorePreviewPage: View {
                         count("提醒记录", vm.reminders.count, next.reminders.count)
                     }
                     ForEach(next.accounts) { account in
-                        VStack(alignment: .leading, spacing: 4) {
+                        DisclosureGroup(account.name) {
+                        VStack(alignment: .leading, spacing: 8) {
                             Text(account.name).font(.headline)
                             Text("现金 \(String(format: "%.2f", account.cash)) · 本金 \(String(format: "%.2f", account.principal)) · \(next.safety[account.id]?.currency ?? "币种待核对")")
                             Text("持仓\(account.positions.count)只 · 流水\(account.trades.count)笔")
@@ -29,6 +30,7 @@ struct RestorePreviewPage: View {
                             Text(next.safety[account.id]?.pauseReason ?? "恢复后安全暂停")
                                 .font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 8)
+                        }
                     }
                     Text("本页仅预览，尚未写入。恢复后不补过去成交，不自动解禁异常；绩效重新建立比较基线，此前区间不可比。")
                         .font(.subheadline).foregroundStyle(.secondary)

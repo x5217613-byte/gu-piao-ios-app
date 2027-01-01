@@ -150,7 +150,7 @@ struct AccountLedgerPage: View {
                         Text("独立校准与安全审计（非成交）").font(.headline)
                         ForEach(Array(adjustments.enumerated()), id: \.offset) { _, item in
                             DisclosureGroup(item.hasPrefix("holdingAdjustment") ? "持仓校准" : item.hasPrefix("cashAdjustment") ? "现金校准" : "安全状态变更") {
-                                Text(item).font(.caption).textSelection(.enabled)
+                                Text(item).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
