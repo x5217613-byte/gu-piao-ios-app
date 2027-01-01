@@ -25,7 +25,7 @@ final class NavigationInteractionTests: XCTestCase {
         } catch { XCTFail("UI evidence write failed: \(error)") }
     }
     private func assertAboveTab(_ element: XCUIElement, in app: XCUIApplication) {
-        reveal(element, in: app)
+        positionNewsRow(element, id: element.identifier, in: app)
         XCTAssertGreaterThanOrEqual(element.frame.minY, app.navigationBars.firstMatch.frame.maxY)
         XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY)
     }
@@ -33,7 +33,7 @@ final class NavigationInteractionTests: XCTestCase {
         XCTAssertTrue(element.exists)
         let scroll = app.scrollViews.firstMatch
         for _ in 0..<12 {
-            if element.isHittable { return }
+            if element.isHittable && element.frame.minY >= app.navigationBars.firstMatch.frame.maxY && element.frame.maxY <= app.tabBars.firstMatch.frame.minY { return }
             let viewport = scroll.frame.intersection(CGRect(x: 0,
                 y: app.navigationBars.firstMatch.frame.maxY, width: app.frame.width,
                 height: app.tabBars.firstMatch.frame.minY - app.navigationBars.firstMatch.frame.maxY))

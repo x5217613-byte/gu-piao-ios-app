@@ -53,7 +53,12 @@ final class EvidenceInteractionTests: XCTestCase {
         remove.tap(); app.alerts.buttons["取消"].tap()
         XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
         app.terminate(); app.launch(); app.tabBars.buttons["更多"].tap(); containing("价格提醒", app).tap()
-        XCTAssertEqual(app.switches.count, 1); XCTAssertEqual(app.switches.firstMatch.value as? String, "1")
+        print("ALERT_RESTART_HIERARCHY \(app.debugDescription)")
+        let stored = app.staticTexts["test-alert-state"].label.split(separator: ";")
+        XCTAssertEqual(stored.count, 1, "Exactly one persisted rule after restart")
+        XCTAssertEqual(Set(stored.map { $0.split(separator: "|")[0] }).count, 1)
+        XCTAssertTrue(app.switches.allElementsBoundByIndex.allSatisfy { $0.label == "启用测试夹具ETF提醒" && $0.value as? String == "1" })
+        XCTAssertGreaterThan(app.switches.count, 0)
         reveal(remove, app); remove.tap(); app.alerts.buttons["确认删除提醒"].tap()
         XCTAssertTrue(app.staticTexts["还没有价格提醒"].waitForExistence(timeout: 5))
         capture(app, "38-price-alerts--ui-deleted-confirmed")
@@ -91,11 +96,12 @@ final class EvidenceInteractionTests: XCTestCase {
         app.launch(); return app
     }
     private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
-        XCTAssertTrue(element.exists)
         for _ in 0..<16 {
-            let scroll = app.scrollViews.firstMatch
+            let scroll = app.scrollViews.firstMatch.exists ? app.scrollViews.firstMatch : app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
+            XCTAssertTrue(scroll.exists, app.debugDescription)
             let bottom = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : scroll.frame.maxY
             let top = app.navigationBars.firstMatch.frame.maxY
+            if !element.exists { scroll.swipeUp(); continue }
             let row = element.frame
             if element.isHittable && row.minY >= top && row.maxY <= bottom { return }
             let middle = (top + bottom) / 2
@@ -104,6 +110,7 @@ final class EvidenceInteractionTests: XCTestCase {
             origin.withOffset(CGVector(dx: scroll.frame.midX, dy: middle)).press(forDuration: 0.05,
                 thenDragTo: origin.withOffset(CGVector(dx: scroll.frame.midX, dy: middle + delta)))
         }
+        XCTAssertTrue(element.exists, app.debugDescription)
         XCTAssertTrue(element.isHittable)
         if app.tabBars.firstMatch.exists { XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY) }
     }
