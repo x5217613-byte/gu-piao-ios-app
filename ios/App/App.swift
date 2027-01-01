@@ -31,13 +31,16 @@ struct GuPiaoApp: App {
             let model = AppViewModel(stateURL: url, defaults: suite, allowsNetwork: false)
             #if DEBUG
             if uiTesting {
+                if needsSeed {
                 UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
                 UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
                 UserDefaults.standard.set("blue", forKey: "appAccentGPT")
+                }
                 let stock = StockRef(code: "510300", name: "测试夹具ETF", market: .a)
                 if needsSeed {
                 _ = model.commitLedger { state in
                     state.watchlist = UIEvidenceFixtures.research ? [UIEvidenceFixtures.aStock, UIEvidenceFixtures.hStock] : [stock]
+                    if env["GUPIAO_UI_TEST_EMPTY_WATCH"] == "1" { state.watchlist = [] }
                     state.priceAlerts = [PriceAlert(code: stock.code, name: stock.name, direction: "高于", targetPrice: 11)]
                     do {
                         var account = PaperAccount(name: "测试夹具账户", cash: 40000, principal: 100000)

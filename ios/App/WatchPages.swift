@@ -47,7 +47,18 @@ struct WatchlistLandingPage: View {
                     } label: { Label(sortByName ? "名称排序" : "添加顺序", systemImage: "arrow.up.arrow.down").font(.subheadline) }
                     .frame(minHeight: 44)
                 }
-                if stocks.isEmpty { DataStateView(state: .empty, title: "还没有\(market.displayName)自选", detail: "使用搜索或本地识别，核对后添加；不填入示例股。") }
+                if stocks.isEmpty {
+                    VStack(spacing: 24) {
+                        ZStack {
+                            Ellipse().fill(.blue.opacity(0.06)).frame(width: 200, height: 110)
+                            Image(systemName: "star").font(.system(size: 90, weight: .light)).foregroundStyle(.secondary)
+                            Image(systemName: "sparkle").font(.title).offset(x: 65, y: -55).foregroundStyle(.secondary)
+                        }.accessibilityHidden(true)
+                        Text("还没有\(market.displayName)自选股票").font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+                        Text("添加后可查看行情与公告；先核对市场和代码，不填入示例股。").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        NavigationLink("添加第一只自选") { SearchWatchPage(initialMarket: market) }.buttonStyle(PrimaryPageButtonStyle())
+                    }.frame(maxWidth: .infinity).padding(.vertical, 48)
+                }
                 if !stocks.isEmpty {
                     SpaceCard {
                         VStack(spacing: 0) {

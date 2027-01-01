@@ -56,14 +56,14 @@ enum NewsPage: String, CaseIterable, Identifiable, Hashable {
     var icon: String {
         switch self {
         case .announcements: return "megaphone"
-        case .sentiment: return "banknote"
-        case .sectors: return "square.grid.2x2"
-        case .billboard: return "list.number"
+        case .sentiment: return "cylinder"
+        case .sectors: return "square.3.layers.3d"
+        case .billboard: return "trophy"
         case .calendar: return "calendar"
         case .international: return "globe"
         case .flash: return "bolt"
         case .analysis: return "doc.text.magnifyingglass"
-        case .weekly: return "calendar.badge.clock"
+        case .weekly: return "calendar.badge.checkmark"
         }
     }
     var subtitle: String {

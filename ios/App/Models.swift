@@ -481,6 +481,7 @@ struct CalendarItem: Identifiable {
     var date: String
     var title: String
     var kind: String        // 数据 / 议息 / 解禁
+    var announcementDate: String? = nil
     var id: String { date + title }
 }
 

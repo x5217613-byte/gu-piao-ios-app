@@ -65,6 +65,73 @@ final class EvidenceInteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "演示流水ETF")).firstMatch.exists)
         shareAndCancel("导出模拟流水", page: "19", app: app)
     }
+    func test40LocalHistoryCreatePreviewCancelAndConfirmedClearNeverChangeLedger() {
+        let app = launch(), hash = app.staticTexts["test-disk-hash"].label
+        app.tabBars.buttons["更多"].tap(); containing("备份与恢复", app).tap()
+        let export = app.buttons["导出备份"]; reveal(export, app); export.tap()
+        let preview = app.buttons["预览恢复此备份"].firstMatch; reveal(preview, app)
+        capture(app, "40-backup--ui-generated-history")
+        let mode = app.buttons["backup-restore-mode"]
+        // A generated snapshot is identical to the current ledger; replace still requires its safety acknowledgement.
+        reveal(mode, app); mode.tap(); app.buttons["覆盖（保留安全边界）"].tap()
+        reveal(preview, app); preview.tap()
+        XCTAssertTrue(app.navigationBars["恢复预览"].waitForExistence(timeout: 5))
+        let cancel = app.buttons["取消，保留当前数据"]; reveal(cancel, app); cancel.tap()
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        let clear = app.buttons["清除本机备份记录"]; reveal(clear, app); clear.tap()
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(preview.exists)
+        clear.tap(); app.alerts.buttons["确认清除副本"].tap()
+        XCTAssertTrue(app.staticTexts["本机生成副本已清除，当前账本和账户未改变。"].waitForExistence(timeout: 5))
+        XCTAssertFalse(preview.exists)
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        capture(app, "40-backup--ui-history-cleared-ledger-unchanged")
+    }
+    func test42ThemePreviewCancelSaveAndProcessRestart() {
+        let app = launch(), hash = app.staticTexts["test-disk-hash"].label
+        func openTheme() { app.tabBars.buttons["更多"].tap(); containing("主题与换色", app).tap() }
+        openTheme()
+        let purple = app.buttons["紫色"]; reveal(purple, app); purple.tap()
+        XCTAssertTrue(app.staticTexts["theme-draft"].label.contains("紫色"))
+        XCTAssertTrue(app.staticTexts["theme-saved"].label.contains("蓝色"))
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        capture(app, "42-theme--ui-unsaved-preview")
+        let cancel = app.buttons["取消预览，保留已保存主题"]; reveal(cancel, app); cancel.tap()
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        XCTAssertTrue(app.staticTexts["theme-draft"].label.contains("蓝色"))
+        reveal(purple, app); purple.tap()
+        let save = app.buttons["保存设置"]; reveal(save, app); save.tap()
+        XCTAssertTrue(app.staticTexts["主题设置已保存"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["theme-saved"].label.contains("紫色"))
+        app.terminate(); app.launch(); openTheme()
+        let saved = app.staticTexts["theme-saved"]; reveal(saved, app)
+        XCTAssertTrue(saved.label.contains("紫色"))
+        capture(app, "42-theme--ui-saved-restarted")
+    }
+    func test30CalendarDirectEntriesKeepUnknownDatesHonest() {
+        let app = launch()
+        app.tabBars.buttons["更多"].tap(); containing("消息面", app).tap()
+        let calendar = app.buttons["news-calendar"]; reveal(calendar, app); calendar.tap()
+        capture(app, "30-calendar--ui-direct-entries")
+        for title in ["财报披露", "权益分派", "市场休市"] {
+            let entry = app.buttons[title]; reveal(entry, app); entry.tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["尚未取得此类事件，不补造示例排期。"].exists)
+            if title == "市场休市" { XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "官方休市日历尚未核实")).firstMatch.exists) }
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+    }
+    func test43EmptyWatchlistStarAndActualAddEntry() {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchEnvironment["GUPIAO_UI_TEST_EMPTY_WATCH"] = "1"
+        app.launch(); app.tabBars.buttons["自选"].tap()
+        let add = app.buttons["添加第一只自选"]; reveal(add, app)
+        capture(app, "43-empty--ui-star-add-entry")
+        add.tap()
+        XCTAssertTrue(app.navigationBars["搜索加自选"].waitForExistence(timeout: 5))
+    }
     func test20ReviewSystemShareAndCancelWithActualDemonstrationTrade() {
         let app = launch(); openAccount(app, page: "交易复盘")
         XCTAssertTrue(app.staticTexts["筛选内共1笔实际模拟流水"].exists)

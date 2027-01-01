@@ -136,6 +136,13 @@ struct CalendarView: View {
     @State private var selected: String?
     var body: some View {
         AppPage(title: "重要日历") {
+            SpaceCard {
+                Text("入口直达").font(.title3.weight(.semibold))
+                ViewThatFits(in: .horizontal) {
+                    HStack { calendarEntry("财报披露", icon: "doc.text", kind: "财报"); calendarEntry("权益分派", icon: "cylinder", kind: "分红"); calendarEntry("市场休市", icon: "calendar", kind: "休市") }
+                    VStack { calendarEntry("财报披露", icon: "doc.text", kind: "财报"); calendarEntry("权益分派", icon: "cylinder", kind: "分红"); calendarEntry("市场休市", icon: "calendar", kind: "休市") }
+                }
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(weekDates, id: \.self) { day in
@@ -151,14 +158,18 @@ struct CalendarView: View {
                 .font(.caption).foregroundStyle(.secondary)
             if let note = vm.calendarNote { DataStateView(state: .failed, title: "本次部分日历资料未取得", detail: note) }
             let events = vm.calendar.filter { selected == nil || $0.date == selected }
-            ForEach(events) { item in
+            Text("事件安排").font(.title3.weight(.semibold))
+            ForEach(events.sorted { $0.date < $1.date }) { item in
+                HStack(alignment: .top, spacing: 12) {
+                    VStack { Circle().stroke(.blue, lineWidth: 3).frame(width: 12, height: 12); Rectangle().fill(.secondary.opacity(0.3)).frame(width: 1) }.frame(width: 16)
                 SpaceCard {
                     Text(item.title).font(.headline)
                     Text("事件日期：\(item.date)").font(.subheadline)
                     Text("\(item.kind) · \(item.title.contains("预计") || item.kind == "预计" ? "预计" : item.title.contains("已确认") ? "来源标为已确认" : "来源未标最终确认状态")")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("公告日期未单独提供，不以事件日期代替公告日期。")
+                    Text(item.announcementDate.map { "公告日期：\($0)" } ?? "公告日期未单独提供，不以事件日期代替公告日期。")
                         .font(.caption).foregroundStyle(.secondary)
+                }
                 }
             }
             if events.isEmpty { DataStateView(state: .empty, title: "此范围暂无可展示事件", detail: "当前未取得可展示资料，不代表没有事件。可查看全部已取得事件或稍后刷新。") }
@@ -166,6 +177,18 @@ struct CalendarView: View {
             Text("解禁资料最近抓取：\(DataFreshness.timeText(vm.liftUpdatedAt))；抓取时间不是来源事件日。")
                 .font(.caption).foregroundStyle(.secondary)
         }.task { await vm.refreshCalendar() }.refreshable { await vm.refreshCalendar() }
+    }
+    private func calendarEntry(_ title: String, icon: String, kind: String) -> some View {
+        NavigationLink {
+            AppPage(title: title) {
+                if kind == "休市" { Text("官方休市日历尚未核实；不将工作日近似或来源未知排期标为已核实休市。") }
+                let items = vm.calendar.filter { $0.kind.contains(kind) || $0.title.contains(kind) }
+                if items.isEmpty { Text("尚未取得此类事件，不补造示例排期。") }
+                ForEach(items) { item in
+                    SpaceCard { Text(item.title).font(.headline); Text("事件日期：\(item.date)"); Text(item.announcementDate.map { "公告日期：\($0)" } ?? "公告日期：未知，不能用事件日期代替") }
+                }
+            }
+        } label: { Label(title, systemImage: icon).frame(minHeight: 64).padding(6).background(.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10)) }
     }
     private var weekDates: [String] {
         var calendar = Calendar(identifier: .gregorian)

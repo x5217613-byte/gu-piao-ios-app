@@ -2,6 +2,27 @@ import XCTest
 @testable import GuPiao
 
 final class EvidenceFixtureSafetyTests: XCTestCase {
+    func testGeneratedBackupHistoryRoundTripAndClearCannotTouchLedgerOrExternalCopy() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ledger = directory.appendingPathComponent("state.json")
+        let external = directory.appendingPathComponent("external.json")
+        let bytes = Data("original ledger sentinel".utf8)
+        try bytes.write(to: ledger); try bytes.write(to: external)
+        let history = LocalBackupHistory(root: directory.appendingPathComponent("history"))
+        let payload = BackupPayload(version: 2, watchlist: [], accounts: [], reminders: [], theme: "light")
+        let record = try history.generate(payload)
+        XCTAssertEqual(history.records().count, 1)
+        XCTAssertEqual(try history.payload(record).version, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: history.url(record).path))
+        XCTAssertEqual(LocalBackupHistory(root: history.root).records().first?.id, record.id)
+        try history.clearGeneratedCopies()
+        XCTAssertTrue(history.records().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: history.url(record).path))
+        XCTAssertEqual(try Data(contentsOf: ledger), bytes)
+        XCTAssertEqual(try Data(contentsOf: external), bytes)
+    }
     func testLedgerFailuresExplainRecoveryWithoutExposingTechnicalError() {
         let conflict = LedgerFailureMessage.text(for: StateError.revisionConflict)
         XCTAssertTrue(conflict.contains("原账已有变化")); XCTAssertTrue(conflict.contains("重新预览"))

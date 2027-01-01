@@ -27,17 +27,18 @@ struct ThemePickerView: View {
     @AppStorage("appAppearanceGPT") private var appearance = ""
     @AppStorage("appAccentGPT") private var accent = ""
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
+    @State private var draftAppearance = AppAppearance.light
+    @State private var draftAccent = AppAccent.blue
+    @State private var message = ""
     var body: some View {
         AppPage(title: "主题与换色") {
             SpaceCard {
                 Text("外观").font(.headline)
                 HStack(spacing: 8) {
                     ForEach(AppAppearance.allCases) { choice in
-                        Button { select(appearance: choice.rawValue, accent: accent.isEmpty ? "blue" : accent) } label: {
+                        Button { select(appearance: choice.rawValue, accent: draftAccent.rawValue) } label: {
                             VStack(spacing: 8) {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(choice == .dark ? Color.black : choice == .light ? Color.white : Color.gray)
-                                    .frame(height: 36).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.4)))
+                                AppearancePhonePreview(appearance: choice, accent: draftAccent.color)
                                 Text(choice.title).font(.subheadline)
                                 if selectedAppearance == choice { Image(systemName: "checkmark.circle.fill") }
                             }.frame(maxWidth: .infinity, minHeight: 96).padding(8)
@@ -48,7 +49,7 @@ struct ThemePickerView: View {
             }
             SpaceCard {
                 Text("强调色").font(.headline)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 8) {
                     ForEach(AppAccent.allCases) { choice in
                         Button { select(appearance: selectedAppearance.rawValue, accent: choice.rawValue) } label: {
                             VStack(spacing: 8) {
@@ -63,12 +64,43 @@ struct ThemePickerView: View {
             }
             Text("换色只改变按钮与选中态；涨跌含义与正负号保持不变。字号跟随系统，跟随系统外观会响应设备深浅变化。")
                 .font(.subheadline).foregroundStyle(.secondary)
+            Text("预览草稿：\(draftAppearance.title) · \(draftAccent.title)色，保存前不改变已保存设置。").accessibilityIdentifier("theme-draft")
+            HStack { Text("上涨 +1.00%").foregroundStyle(.red); Text("下跌 −1.00%").foregroundStyle(.green) }
+            Button("保存设置") {
+                if vm.commitLedger({ state in state.appearance = draftAppearance.rawValue; state.accent = draftAccent.rawValue }) { message = "主题设置已保存" }
+            }.buttonStyle(PrimaryPageButtonStyle())
+            Button("取消预览，保留已保存主题") { resetDraft(); message = "预览已取消，已保存主题未改变" }.frame(minHeight: 48)
+            Text("已保存：\(AppAppearance(rawValue: appearance)?.title ?? "浅色") · \(AppAccent(rawValue: accent)?.title ?? "蓝")色").accessibilityIdentifier("theme-saved")
+            if !message.isEmpty { Text(message) }
             if let error = vm.ledgerError { Text(error).font(.caption).foregroundStyle(.secondary) }
-        }
+        }.onAppear { resetDraft() }
     }
-    private var selectedAppearance: AppAppearance { AppAppearance(rawValue: appearance) ?? (AppTheme.current(raw).scheme == .light ? .light : .dark) }
-    private var selectedAccent: AppAccent { AppAccent(rawValue: accent) ?? .blue }
+    private var selectedAppearance: AppAppearance { draftAppearance }
+    private var selectedAccent: AppAccent { draftAccent }
     private func select(appearance: String, accent: String) {
-        _ = vm.commitLedger { state in state.appearance = appearance; state.accent = accent }
+        draftAppearance = AppAppearance(rawValue: appearance) ?? .light
+        draftAccent = AppAccent(rawValue: accent) ?? .blue
+        message = ""
+    }
+    private func resetDraft() {
+        draftAppearance = AppAppearance(rawValue: appearance) ?? (AppTheme.current(raw).scheme == .light ? .light : .dark)
+        draftAccent = AppAccent(rawValue: accent) ?? .blue
+    }
+}
+
+struct AppearancePhonePreview: View {
+    let appearance: AppAppearance
+    let accent: Color
+    var body: some View {
+        VStack(spacing: 8) {
+            Capsule().fill(.gray.opacity(0.5)).frame(width: 28, height: 5)
+            RoundedRectangle(cornerRadius: 6).fill(.gray.opacity(0.18)).frame(height: 28)
+            ForEach(0..<3) { _ in HStack(spacing: 5) { Circle().fill(.gray.opacity(0.25)).frame(width: 10, height: 10); Capsule().fill(.gray.opacity(0.2)).frame(height: 5) } }
+            RoundedRectangle(cornerRadius: 6).fill(accent).frame(height: 18)
+        }.padding(10).frame(maxWidth: .infinity).frame(height: 140)
+            .background(appearance == .dark ? Color.black.opacity(0.85) : appearance == .system ? Color.gray.opacity(0.18) : Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(accent.opacity(0.5)))
+            .accessibilityHidden(true)
     }
 }

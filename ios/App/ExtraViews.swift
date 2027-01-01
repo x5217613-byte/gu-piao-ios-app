@@ -716,6 +716,9 @@ struct BackupView: View {
     @AppStorage("lastBackupGeneratedGPT") private var lastGenerated = 0.0
     @State private var msg = ""
     @State private var preImport: BackupPayload? = Store.load("backupBeforeImport", nil)
+    @State private var history: [LocalBackupRecord] = []
+    @State private var clearConfirmation = false
+    private let backupHistory = LocalBackupHistory()
 
     var body: some View {
         AppPage(title: "备份与恢复") {
@@ -741,7 +744,7 @@ struct BackupView: View {
                 Picker("恢复方式", selection: $restoreMode) {
                     Text("覆盖（保留安全边界）").tag("replace")
                     Text("合并（同ID冲突拒绝）").tag("merge")
-                }
+                }.accessibilityIdentifier("backup-restore-mode")
                 Button { showImporter = true } label: { CompactMenuRow(icon: "doc.badge.arrow.up", title: "选择备份恢复", subtitle: "先看预览，确认后才写入") }.buttonStyle(.plain)
                 Text("按所选合并或覆盖方式生成预览，确认后原子写入。v1按安全基线导入，账户与旧每手确认待核对；数据异常与暂停边界保留。请先导出当前备份。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -754,7 +757,34 @@ struct BackupView: View {
                 }
                 if !msg.isEmpty { Text(msg).font(.subheadline) }
             }
+            SpaceCard {
+                Label("最近备份记录", systemImage: "clock.arrow.circlepath").font(.title3.weight(.semibold))
+                if history.isEmpty { Text(backupHistory.indexIsReadable ? "尚无本机生成记录，不填示例备份。" : "本机历史目录无法读取，未清除副本；请先核对本地文件。").foregroundStyle(.secondary) }
+                ForEach(history) { record in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("备份版本v\(record.version)", systemImage: "doc.text").font(.headline)
+                        Text(record.createdAt.formatted(date: .numeric, time: .standard))
+                        Text("\(record.bytes)字节 · \(FileManager.default.fileExists(atPath: backupHistory.url(record).path) ? "本机文件已生成；未确认外部另存" : "本机文件缺失，不能恢复")").font(.caption)
+                        Button("预览恢复此备份") {
+                            do {
+                                let payload = try backupHistory.payload(record)
+                                restorePlan = try vm.previewRestore(payload, mode: restoreMode); pending = payload
+                            } catch { msg = "无法预览此本地备份，原账未改；请核对文件及所选恢复方式。" }
+                        }.disabled(!FileManager.default.fileExists(atPath: backupHistory.url(record).path))
+                    }.padding(.vertical, 8)
+                    Divider()
+                }
+                Button("清除本机备份记录", role: .destructive) { clearConfirmation = true }.disabled(history.isEmpty)
+            }
         }
+        .onAppear { history = backupHistory.records() }
+        .alert("清除本机生成的备份副本？", isPresented: $clearConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("确认清除副本", role: .destructive) {
+                do { try backupHistory.clearGeneratedCopies(); history = backupHistory.records(); exportURL = nil; lastGenerated = 0; msg = "本机生成副本已清除，当前账本和账户未改变。" }
+                catch { history = backupHistory.records(); msg = "部分副本无法清除；当前账本和账户未改变，请核对本机文件。" }
+            }
+        } message: { Text("仅删除这些本机生成副本与历史记录；不删除当前账本、账户、导入前恢复点或您已另存到外部的文件。请先确认需要的副本已另存。") }
         .themeBackground()
         .navigationTitle("备份与恢复")
         .fileImporter(isPresented: $showImporter,
@@ -779,19 +809,11 @@ struct BackupView: View {
     private func makeExport() {
         let payload = vm.makeBackup(theme: raw)
         if let problem = AppViewModel.backupProblem(payload) { msg = "未导出：\(problem)"; return }
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        enc.dateEncodingStrategy = .iso8601
-        guard let data = try? enc.encode(payload) else {
-            msg = "备份生成失败，再试一次"
-            return
-        }
-        let name = "股票量化备份-\(QuoteService.beijingDayString(format: "yyyyMMdd-HHmm")).json"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
-            try data.write(to: url, options: .atomic)
-            exportURL = url; lastGenerated = Date().timeIntervalSince1970
-            msg = "备份文件已生成，点上面分享保存到文件/微信。"
+            let record = try backupHistory.generate(payload)
+            exportURL = backupHistory.url(record); lastGenerated = record.createdAt.timeIntervalSince1970
+            history = backupHistory.records()
+            msg = "备份文件已在本机生成；打开分享不代表已另存，请自行核对外部文件。"
         } catch {
             msg = "备份写入失败：\(error.localizedDescription)"
         }
