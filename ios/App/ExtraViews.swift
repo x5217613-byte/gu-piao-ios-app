@@ -723,9 +723,14 @@ struct BackupView: View {
                 Text("备份版本v2").font(.headline)
                 Text("包含账户、基线、暂停边界、提醒去重和主题设置；本地文件不上传。").font(.subheadline).foregroundStyle(.secondary)
                 Text(lastGenerated > 0 ? "最近生成：\(DataFreshness.timeText(Date(timeIntervalSince1970: lastGenerated)))；是否另存请自行核对" : "尚无本机备份生成记录").font(.caption).foregroundStyle(.secondary)
-                Text("备份包含：自选 \(vm.watchlist.count) 只、模拟账户 \(vm.accounts.count) 户（含成交记录）、持仓 \(vm.holdings.count) 只、价格提醒 \(vm.priceAlerts.count) 条、港股每手已确认 \(vm.hkLotSizes.count) 只、提醒 \(vm.reminders.count) 条、当前主题。文件只存在你手里，不上传。")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Button { makeExport() } label: { CompactMenuRow(icon: "square.and.arrow.up", title: "导出备份", subtitle: "先生成文件，再分享或保存") }.buttonStyle(.plain)
+                DisclosureGroup("查看备份内容数量") {
+                    Text("自选 \(vm.watchlist.count) 只 · 模拟账户 \(vm.accounts.count) 户（含成交记录） · 独立持仓 \(vm.holdings.count) 只")
+                    Text("价格提醒 \(vm.priceAlerts.count) 条 · 港股每手已确认 \(vm.hkLotSizes.count) 只 · 提醒 \(vm.reminders.count) 条 · 当前主题")
+                }.font(.subheadline).foregroundStyle(.secondary)
+                Button(action: makeExport) {
+                    Label("导出备份", systemImage: "square.and.arrow.up")
+                }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
+                Text("先生成本地文件，再分享或保存。").font(.caption).foregroundStyle(.secondary)
                 if let url = exportURL {
                     ShareLink(item: url) {
                         Label("分享/保存备份文件", systemImage: "square.and.arrow.up")

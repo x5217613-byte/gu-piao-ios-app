@@ -12,7 +12,10 @@ struct RestorePreviewPage: View {
             SpaceCard {
                 CardTitle(title: "核对备份", sub: "v\(payload.version) · \(payload.exportedAt.formatted())")
                 Text(plan.mode == "merge" ? "合并：同ID账户冲突拒绝" : "覆盖：保留已知安全边界")
-                if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes) {
+            }
+            if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes) {
+                SpaceCard {
+                    Text("恢复影响 · 当前 → 恢复后").font(.headline)
                     VStack(spacing: 0) {
                         count("账户", vm.accounts.count, next.accounts.count)
                         count("自选", vm.watchlist.count, next.watchlist.count)
@@ -20,6 +23,9 @@ struct RestorePreviewPage: View {
                         count("价格提醒", vm.priceAlerts.count, next.priceAlerts.count)
                         count("提醒记录", vm.reminders.count, next.reminders.count)
                     }
+                }
+                SpaceCard {
+                    Text("账户与安全边界").font(.headline)
                     ForEach(next.accounts) { account in
                         DisclosureGroup(account.name) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -33,17 +39,20 @@ struct RestorePreviewPage: View {
                     }
                     Text("本页仅预览，尚未写入。恢复后不补过去成交，不自动解禁异常；绩效重新建立比较基线，此前区间不可比。")
                         .font(.subheadline).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 16) {
                     if vm.ledger?.state.revision != plan.baseRevision {
                         Text("原账已有变化，请取消后重新预览。当前数据保持原样。")
                             .foregroundStyle(Color.warningGPT)
                     }
                     if plan.mode == "replace" { Toggle("我已备份当前数据，理解覆盖会替换业务内容；安全边界与提醒完成记录仍保留", isOn: $overwriteAcknowledged).font(.subheadline) }
                     Button("确认按所选方式恢复", action: confirm).buttonStyle(PrimaryPageButtonStyle())
-                        .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision || (plan.mode == "replace" && !overwriteAcknowledged))
-                } else { Text("预览数据无效，不允许恢复。") }
-                Button("取消，保留当前数据", action: cancel).buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity, minHeight: 48).padding(.bottom, 24)
-            }
+                        .frame(minHeight: 48).disabled(vm.ledger?.state.revision != plan.baseRevision || (plan.mode == "replace" && !overwriteAcknowledged))
+                }
+            } else { Text("预览数据无效，不允许恢复。") }
+            Button(action: cancel) {
+                Text("取消，保留当前数据").frame(maxWidth: .infinity, minHeight: 48)
+            }.buttonStyle(.bordered).padding(.bottom, 24)
         }
     }
     private func count(_ title: String, _ before: Int, _ after: Int) -> some View {
