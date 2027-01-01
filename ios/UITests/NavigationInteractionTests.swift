@@ -29,6 +29,30 @@ final class NavigationInteractionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.minY, app.navigationBars.firstMatch.frame.maxY)
         XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY)
     }
+    private func positionNewsRow(_ element: XCUIElement, id: String, in app: XCUIApplication) {
+        XCTAssertTrue(element.exists)
+        let scroll = app.scrollViews.firstMatch
+        for _ in 0..<12 {
+            if element.isHittable { return }
+            let viewport = scroll.frame.intersection(CGRect(x: 0,
+                y: app.navigationBars.firstMatch.frame.maxY, width: app.frame.width,
+                height: app.tabBars.firstMatch.frame.minY - app.navigationBars.firstMatch.frame.maxY))
+            XCTAssertGreaterThan(viewport.height, 0)
+            let row = element.frame
+            // A full fling can skip this large Dynamic Type row in BOTH directions.
+            // Move toward its measured center, with each drag limited to 30% of the viewport.
+            let distance = max(-viewport.height * 0.3, min(viewport.height * 0.3, viewport.midY - row.midY))
+            print("NEWS_ROW_POSITION \(id) row=\(row) viewport=\(viewport) delta=\(distance)")
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: viewport.midX, dy: viewport.midY))
+            let finish = origin.withOffset(CGVector(dx: viewport.midX, dy: viewport.midY + distance))
+            start.press(forDuration: 0.05, thenDragTo: finish)
+        }
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "news-unreachable-\(id)-hierarchy"; hierarchy.lifetime = .keepAlways; add(hierarchy)
+        capture(app, "25-news-hub--ui-unreachable-\(id)")
+        XCTAssertTrue(element.isHittable, "Measured news row must be reachable before tapping")
+    }
 
     func testLargeNewsBottomAndLastThreeDestinationsClearNavigationAndTabBar() {
         let app = XCUIApplication(); app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
@@ -37,15 +61,12 @@ final class NavigationInteractionTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "消息面")).firstMatch.tap()
         let last = app.buttons["news-weekly"]; assertAboveTab(last, in: app)
         capture(app, "25-news-hub--ui-large-bottom")
-        for id in ["flash", "analysis", "weekly"] {
+        for (id, title) in [("flash", "财经快讯"), ("analysis", "分析结论"), ("weekly", "复盘周报")] {
             let link = app.buttons["news-\(id)"]
-            // The first destination is above the just-captured bottom row.
-            // Scroll back within the actual page before checking reachability.
-            for _ in 0..<8 {
-                if link.isHittable { break }
-                app.scrollViews.firstMatch.swipeDown()
-            }
-            reveal(link, in: app); link.tap()
+            positionNewsRow(link, id: id, in: app)
+            XCTAssertTrue(link.isHittable); link.tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 3))
+            capture(app, "25-news-\(id)--ui-large-destination")
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
     }

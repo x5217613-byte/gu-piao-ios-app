@@ -102,9 +102,14 @@ final class CashBacktestTests: XCTestCase {
         }
     }
     func testWalkForwardUsesIdenticalCashLotAndCostModelAndTrainingNeverSeesValidation() throws {
-        let history = lines((0..<230).map { 20 + sin(Double($0) / 7) * 2 + Double($0) / 100 })
+        let prices: [Double] = (0..<230).map { index -> Double in
+            let day = Double(index)
+            let oscillation = sin(day / 7.0) * 2.0
+            return 20.0 + oscillation + day / 100.0
+        }
+        let history: [KLine] = lines(prices)
         let parameters = config(history, cash: 10000, fee: 0.003, slip: 0.002, lot: 20)
-        let windows = try CashWalkForward.run(lines: history, parameters: parameters, trainDays: 70, testDays: 40)
+        let windows: [CashValidationWindow] = try CashWalkForward.run(lines: history, parameters: parameters, trainDays: 70, testDays: 40)
         XCTAssertFalse(windows.isEmpty)
         for window in windows {
             let actual = window.validation
@@ -120,7 +125,7 @@ final class CashBacktestTests: XCTestCase {
             XCTAssertEqual(actual.days, replay.days); XCTAssertEqual(actual.trades, replay.trades)
         }
         XCTAssertTrue(windows.flatMap { $0.validation.trades }.contains { $0.fee > 0 && $0.slippageCost > 0 })
-        let first = try XCTUnwrap(windows.first)
+        let first: CashValidationWindow = try XCTUnwrap(windows.first)
         var altered = history
         for i in 70..<altered.count { altered[i].close = 1000 + Double(i) }
         let changed = try CashWalkForward.run(lines: altered, parameters: parameters, trainDays: 70, testDays: 40)
