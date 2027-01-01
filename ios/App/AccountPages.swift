@@ -96,6 +96,9 @@ struct AccountHoldingsPage: View {
         AppPage(title: "账户持仓") {
             if let account = vm.accounts.first(where: { $0.id == context.accountID }) {
                 Text("\(account.name) · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")").font(.subheadline)
+                let pricedCount = account.positions.filter { QuoteValidation.currentPrice(vm.quotes[$0.id]) != nil }.count
+                Text("有效估值覆盖 \(pricedCount)/\(account.positions.count) 只；现金独立保留，缺价持仓不以成本补值。")
+                    .font(.caption).foregroundStyle(.secondary)
                 if account.positions.isEmpty { DataStateView(state: .empty, title: "当前空仓", detail: "这里只显示本账户持仓，不自动搬入旧独立持仓清单。") }
                 ForEach(account.positions) { position in
                     SpaceCard {
