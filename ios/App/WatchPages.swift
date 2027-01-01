@@ -21,7 +21,7 @@ struct WatchlistLandingPage: View {
     var body: some View {
         NavigationStack {
             AppPage(title: "自选") {
-                Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
+                BlueChoice(options: [("A股", StockMarket.a), ("港股", StockMarket.hk)], selection: $market)
                 NavigationLink { SearchWatchPage(initialMarket: market) } label: {
                     SpaceCard {
                         HStack(spacing: 10) {
@@ -86,7 +86,7 @@ struct SearchWatchPage: View {
     var body: some View {
         AppPage(title: "搜索加自选") {
             TextField("名称或代码", text: $query).textFieldStyle(.roundedBorder).autocorrectionDisabled().onSubmit { Task { await search() } }
-            Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
+            BlueChoice(options: [("A股", StockMarket.a), ("港股", StockMarket.hk)], selection: $market)
             Button(busy ? "搜索中…" : "搜索") { Task { await search() } }.buttonStyle(PrimaryPageButtonStyle()).disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty).frame(minHeight: 48)
             Label("先核对市场和代码", systemImage: "exclamationmark.circle")
             if !results.filter({ $0.market == market }).isEmpty {

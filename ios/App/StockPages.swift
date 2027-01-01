@@ -53,7 +53,7 @@ struct StockDetailView: View {
                     }
                 }
             }
-            Picker("详情", selection: $section) { ForEach(StockDetailSection.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+            BlueChoice(options: StockDetailSection.allCases.map { ($0.title, $0) }, selection: $section)
             if section == .overview { overview }
             if section == .announcements { announcementList }
             if section == .research { research }

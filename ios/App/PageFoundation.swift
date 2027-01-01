@@ -1,5 +1,22 @@
 import SwiftUI
 
+struct BlueChoice<Value: Hashable>: View {
+    let options: [(String, Value)]
+    @Binding var selection: Value
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.1) { option in
+                Button { selection = option.1 } label: {
+                    Text(option.0).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(selection == option.1 ? Color.white : Color.primary)
+                        .background(selection == option.1 ? Color.blue : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(.plain).accessibilityAddTraits(selection == option.1 ? .isSelected : [])
+            }
+        }.padding(4).background(Color.blue.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
 enum PrimaryTab: Int, CaseIterable, Identifiable {
     case home, watch, backtest, paper, more
     var id: Int { rawValue }

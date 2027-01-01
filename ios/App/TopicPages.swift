@@ -161,7 +161,7 @@ struct CalendarView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if events.isEmpty { DataStateView(state: .empty, title: "此范围暂无可展示事件", detail: "不加入设计稿示例排期。") }
+            if events.isEmpty { DataStateView(state: .empty, title: "此范围暂无可展示事件", detail: "当前未取得可展示资料，不代表没有事件。可查看全部已取得事件或稍后刷新。") }
             if selected != nil { Button("查看全部已取得事件") { selected = nil }.frame(minHeight: 48) }
             Text("解禁资料最近抓取：\(DataFreshness.timeText(vm.liftUpdatedAt))；抓取时间不是来源事件日。")
                 .font(.caption).foregroundStyle(.secondary)
