@@ -49,7 +49,10 @@ struct RemindersView: View {
     @State private var manage = false
     var body: some View {
         AppPage(title: "提醒中心") {
-            Picker("范围", selection: $manage) { Text("待处理").tag(false); Text("规则管理").tag(true) }.pickerStyle(.segmented)
+            HStack(spacing: 4) {
+                reminderTab("待处理", selected: !manage) { manage = false }
+                reminderTab("规则管理", selected: manage) { manage = true }
+            }.padding(4).background(Color.blue.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 12))
             Text("最近检查 \(DataFreshness.timeText(vm.priceAlertLastCheckedAt)) · 仅前台检查，后台可能不提醒。")
                 .font(.caption).foregroundStyle(.secondary)
             if manage {

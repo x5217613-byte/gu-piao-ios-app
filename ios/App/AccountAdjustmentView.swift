@@ -185,7 +185,8 @@ struct AccountAdjustmentConfirmPage: View {
                     }
                     Button("确认导入到模拟账户", action: confirm).buttonStyle(PrimaryPageButtonStyle())
                         .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision)
-                    Button("返回修改/取消", action: cancel).frame(minHeight: 44)
+                    Button("返回修改/取消", action: cancel).buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity, minHeight: 48).padding(.bottom, 24)
                 }
             } else { Text("计划数据无效，未写入。请返回重新核对。") }
         }.navigationTitle("导入确认")
