@@ -75,6 +75,14 @@ struct RemindersView: View {
             }
         }
     }
+    private func reminderTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .background(selected ? Color.blue : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
     private func category(_ text: String) -> String {
         if text.contains("数据冲突") || text.contains("数据过期") || text.contains("数据异常") { return "数据异常暂停" }
         if text.hasPrefix("价格提醒") { return "价格条件提醒" }
