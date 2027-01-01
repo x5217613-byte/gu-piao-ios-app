@@ -2,6 +2,44 @@ import XCTest
 @testable import GuPiao
 
 final class CashBacktestTests: XCTestCase {
+    func testHoldingBenchmarkUsesSameCashLotsCostsRangeAndNoFuture() throws {
+        let history = lines([10, 10, 12, 15])
+        let parameters = config(history)
+        let result = try CashBacktester.run(lines: history, parameters: parameters, strategy: .dualMA)
+        let benchmark = try XCTUnwrap(result.benchmark)
+        XCTAssertEqual(benchmark.days.map(\.date), result.days.map(\.date))
+        XCTAssertEqual(benchmark.initialCash, 1000)
+        XCTAssertEqual(benchmark.trades.count, 1)
+        XCTAssertEqual(benchmark.trades[0].shares, 90)
+        XCTAssertEqual(benchmark.trades[0].fee, 9.9, accuracy: 1e-9)
+        XCTAssertEqual(benchmark.finalEquity, 1350.1, accuracy: 1e-9)
+        var shorter = parameters; shorter.endDate = history[2].date
+        let truncated = try CashBacktester.run(lines: history, parameters: shorter, strategy: .dualMA)
+        let prefix = try CashBacktester.run(lines: Array(history.prefix(3)), parameters: shorter, strategy: .dualMA)
+        XCTAssertEqual(truncated.benchmark?.days, prefix.benchmark?.days)
+        var selected = parameters; selected.startDate = history[2].date
+        let ranged = try CashBacktester.run(lines: history, parameters: selected, strategy: .dualMA)
+        XCTAssertEqual(ranged.benchmark?.trades.first?.date, history[2].date)
+        XCTAssertEqual(ranged.benchmark?.days.count, 2)
+        let poor = try CashBacktester.run(lines: lines([10, 10, 1, 1]), parameters: config(history, cash: 50), strategy: .dualMA)
+        XCTAssertTrue(try XCTUnwrap(poor.benchmark).trades.isEmpty, "Fixed benchmark must not time a later cheap entry after an unaffordable first attempt")
+    }
+    func testValidationBenchmarkHasExactIndependentValidationCostsAndDates() throws {
+        let history = lines((0..<200).map { 10 + Double($0) / 10 })
+        let parameters = config(history)
+        let windows = try CashWalkForward.run(lines: history, parameters: parameters)
+        let window = try XCTUnwrap(windows.first)
+        let benchmark = try XCTUnwrap(window.validation.benchmark)
+        let direct = try CashBacktester.run(lines: history, parameters: window.validation.parameters, strategy: .dualMA, movingAverage: window.chosen)
+        let directBenchmark = try XCTUnwrap(direct.benchmark)
+        XCTAssertEqual(benchmark.days, directBenchmark.days)
+        XCTAssertEqual(benchmark.initialCash, parameters.initialCash)
+        XCTAssertEqual(benchmark.days.first?.date, window.validation.parameters.startDate)
+        XCTAssertEqual(benchmark.days.last?.date, window.validation.parameters.endDate)
+        XCTAssertEqual(benchmark.trades.first?.executionPrice ?? 0, 22 * 1.1, accuracy: 1e-9)
+        XCTAssertEqual(window.validation.parameters.feeRate, window.training.parameters.feeRate)
+        XCTAssertEqual(window.validation.parameters.slippageRate, window.training.parameters.slippageRate)
+    }
     private func lines(_ prices: [Double]) -> [KLine] {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let first = calendar.date(from: DateComponents(year: 2023, month: 1, day: 1))!

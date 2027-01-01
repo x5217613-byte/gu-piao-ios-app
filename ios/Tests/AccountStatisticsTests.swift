@@ -2,6 +2,18 @@ import XCTest
 @testable import GuPiao
 
 final class AccountStatisticsTests: XCTestCase {
+    func testRiskCashDenominatorAndAHNonfiniteInputs() throws {
+        let holding = StatisticHolding(code: "510300", shares: 6000, currency: "CNY", currentPrice: 10)
+        let value = try XCTUnwrap(AccountStatistics.calculate(cash: 40000, currency: "CNY", positions: [holding]))
+        XCTAssertEqual(value.equity, 100000)
+        XCTAssertEqual(value.positionWeightPct, 60)
+        XCTAssertEqual(value.scenarioDrop5, 3000)
+        XCTAssertEqual(value.scenarioDrop5Pct, 3)
+        XCTAssertNil(AccountStatistics.calculate(cash: 40000, currency: "HKD", positions: [holding]))
+        XCTAssertNil(AHPremium.premiumPct(aPriceCNY: .infinity, hkPriceHKD: 10, hkdToCny: 0.8))
+        XCTAssertNil(AHPremium.premiumPct(aPriceCNY: 10, hkPriceHKD: .nan, hkdToCny: 0.8))
+        XCTAssertEqual(try XCTUnwrap(AHPremium.premiumPct(aPriceCNY: 10, hkPriceHKD: 10, hkdToCny: 0.8)), 25, accuracy: 1e-10)
+    }
     func testSharedStatisticsFixtures() throws {
         struct Fixture: Decodable {
             var id: String; var cash: Double; var shares: [Int]; var prices: [Double?]; var references: [Double?]

@@ -78,8 +78,9 @@ enum AHPremium {
     static func premiumPct(aPriceCNY: Double?, hkPriceHKD: Double?,
                            hkdToCny: Double?) -> Double? {
         guard let a = aPriceCNY, let h = hkPriceHKD, let fx = hkdToCny,
-              a > 0, h > 0, fx > 0.5, fx < 1.5 else { return nil }
-        return (a / (h * fx) - 1) * 100
+              a.isFinite, h.isFinite, fx.isFinite, a > 0, h > 0, fx > 0.5, fx < 1.5 else { return nil }
+        let value = (a / (h * fx) - 1) * 100
+        return value.isFinite ? value : nil
     }
     static func synchronized(times: [Date?], now: Date = Date()) -> Bool {
         guard times.count >= 3, times.allSatisfy({ time in
@@ -176,6 +177,8 @@ struct AHPremiumCard: View {
                 CardTitle(title: "AH溢价",
                           sub: "内置对应表：\(pair.name) A股\(pair.aCode) / H股\(pair.hkCode).HK")
                 content(pair: pair, counterpart: counterpart)
+                NavigationLink("查看已有配对库") { AHPairLibraryPage() }
+                    .accessibilityIdentifier("ah-pair-library")
             }
             .task { await load(counterpart: counterpart) }
         }
@@ -193,6 +196,10 @@ struct AHPremiumCard: View {
             aPriceCNY: usable(aQuote) ? aQuote?.price : nil,
             hkPriceHKD: usable(hkQuote) ? hkQuote?.price : nil,
             hkdToCny: synchronized ? fx?.hkdToCny : nil)
+        quoteRow("A股", code: pair.aCode, currency: "CNY", quote: aQuote)
+        Divider()
+        quoteRow("H股", code: pair.hkCode + ".HK", currency: "HKD", quote: hkQuote)
+        Divider()
         if let premium, let aQuote, let hkQuote, let fx {
             Text("A股比H股\(premium >= 0 ? "贵" : "便宜") \(String(format: "%.1f%%", abs(premium)))（溢价率 \(pctText(premium))）")
                 .font(.headline)
@@ -203,6 +210,11 @@ struct AHPremiumCard: View {
                 .font(.caption).foregroundStyle(.secondary)
             Text("分币展示：A股 CNY / H股 HKD；同币比较：H股折人民币 \(String(format: "%.3f", hkQuote.price * fx.hkdToCny))元。未将两币种原值直接相加。")
                 .font(.caption).accessibilityIdentifier("ah-currency-basis")
+            DisclosureGroup("展开计算公式") {
+                Text("A股价 ÷（H股价 × 每港元人民币汇率）− 1")
+                Text(String(format: "%.3f CNY ÷（%.3f HKD × %.4f CNY/HKD）− 1 = %.2f%%", aQuote.price, hkQuote.price, fx.hkdToCny, premium))
+                Text("FX来源：\(fx.sourceText)。仅比较完整来源时刻相差不超过900秒的有效值；不参与交易或提醒触发。")
+            }
         } else if !loaded {
             Text("正在取对应股行情和汇率…").foregroundStyle(.secondary)
         } else {
@@ -216,6 +228,18 @@ struct AHPremiumCard: View {
             }
             .font(.subheadline.weight(.semibold))
         }
+    }
+
+    private func quoteRow(_ title: String, code: String, currency: String, quote: Quote?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("\(title) · \(code)", systemImage: "chart.bar").font(.headline)
+                Spacer()
+                Text(usable(quote) ? String(format: "%.3f %@", quote!.price, currency) : "— \(currency)").monospacedDigit()
+            }
+            Text(usable(quote) ? "\(quote!.source) · 来源时刻 \(DataFreshness.timeText(quote!.quoteTime))" : "有效行情缺失/过期/冲突，不用旧值补当前价")
+                .font(.caption).foregroundStyle(.secondary)
+        }.accessibilityElement(children: .combine)
     }
 
     private func usable(_ q: Quote?) -> Bool {
@@ -244,6 +268,21 @@ struct AHPremiumCard: View {
         }
         fx = await QuoteService.hkdToCnyRate()
         loaded = true
+    }
+}
+
+struct AHPairLibraryPage: View {
+    var body: some View {
+        AppPage(title: "已有AH配对库") {
+            Text("内置对应关系\(AHPremium.pairs.count)对；仅展示代码映射，不按名称猜配对，不代表行情或汇率已取得。")
+            ForEach(AHPremium.pairs, id: \.aCode) { pair in
+                SpaceCard {
+                    Text(pair.name).font(.headline)
+                    LabeledContent("A股 · CNY", value: pair.aCode)
+                    LabeledContent("H股 · HKD", value: pair.hkCode + ".HK")
+                }
+            }
+        }
     }
 }
 

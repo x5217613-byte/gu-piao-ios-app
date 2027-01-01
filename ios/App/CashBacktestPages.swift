@@ -16,6 +16,10 @@ enum BacktestDate {
 
 #if DEBUG
 enum CashBacktestDemo {
+    static let validationLines: [KLine] = (0..<200).map { i in
+        let date = Calendar(identifier: .gregorian).date(byAdding: .day, value: i, to: BacktestDate.date("2023-01-01"))!
+        return KLine(date: BacktestDate.text(date), close: 10 + Double(i) / 10)
+    }
     static let lines: [KLine] = (0..<80).map { i in
         let date = Calendar(identifier: .gregorian).date(byAdding: .day, value: i, to: BacktestDate.date("2023-01-01"))!
         return KLine(date: BacktestDate.text(date), close: 10 + Double(i) / 10)
@@ -64,7 +68,7 @@ struct BacktestView: View {
             }
             .onAppear {
                 if !vm.watchlist.contains(stock), let first = vm.watchlist.first { stock = first }
-                if demo { start = BacktestDate.date("2023-01-01"); end = BacktestDate.date("2023-03-21") }
+                if demo { start = BacktestDate.date("2023-01-01"); end = BacktestDate.date(ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_CASH_VALIDATION"] == "1" ? "2023-07-19" : "2023-03-21") }
             }
             .onChange(of: stock) { _ in lotText = ""; lotAcknowledged = false }
         }
@@ -165,7 +169,7 @@ struct BacktestView: View {
             let lines: [KLine]
             let sourceNote: String
             #if DEBUG
-            if demo { lines = CashBacktestDemo.lines; sourceNote = "演示确定性历史 · 非真实行情 · 不写入生产账户" }
+            if demo { lines = ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_CASH_VALIDATION"] == "1" ? CashBacktestDemo.validationLines : CashBacktestDemo.lines; sourceNote = "演示确定性历史 · 非真实行情 · 不写入生产账户" }
             else {
                 guard vm.allowsNetwork else { throw CashBacktestError.invalid("隔离测试不请求行情；没有真实历史时不计算") }
                 lines = try await QuoteService.klines(for: chosenStock, limit: 750)
@@ -206,18 +210,28 @@ struct CashBacktestReportPage: View {
                 LabeledContent("现金", value: money(result.days.last?.cash ?? 0)).accessibilityElement(children: .combine).accessibilityIdentifier("cash-report-cash")
                 LabeledContent("持股", value: "\(result.days.last?.shares ?? 0)股").accessibilityElement(children: .combine).accessibilityIdentifier("cash-report-shares")
                 Text("区间收益 \(String(format: "%.2f%%", result.returnPct)) · 最大回撤 \(String(format: "%.2f%%", result.maxDrawdownPct))")
+                if let benchmark = result.benchmark {
+                    Text(String(format: "买入持有基准 %.2f%% · 基准差 %+.2f个百分点", benchmark.returnPct, result.returnPct - benchmark.returnPct))
+                        .accessibilityIdentifier("cash-benchmark-summary")
+                } else { Text("基准资料不足，不填基准差") }
                 Text("手续费合计 \(money(result.fees)) · 滑点价差合计 \(money(result.slippageCost))（已含在成交价，不重复扣款）")
             }
             SpaceCard {
                 Text("资产曲线（含现金与持股估值）").font(.headline)
                 Chart(Array(result.days.enumerated()), id: \.offset) { index, day in
                     LineMark(x: .value("交易日序号", index + 1), y: .value("资产", day.equity))
+                        .foregroundStyle(by: .value("账目", "策略"))
+                    if let benchmark = result.benchmark, index < benchmark.days.count {
+                        LineMark(x: .value("交易日序号", index + 1), y: .value("资产", benchmark.days[index].equity))
+                            .foregroundStyle(by: .value("账目", "买入持有基准"))
+                    }
                 }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
                 .frame(height: 160)
                 Text("横轴为实际交易日序号：\(result.days.first?.date ?? "—") 至 \(result.days.last?.date ?? "—")，不补非交易日。").font(.caption).foregroundStyle(.secondary)
                 Text("末日尚持仓按前复权收盘估值，未扣未来卖出费；收益不是未来盈利概率。") .font(.caption).foregroundStyle(.secondary)
+                Text(CashBenchmarkResult.note).font(.caption).foregroundStyle(.secondary)
             }
             SpaceCard {
                 Text("本次实际参数").font(.headline)
@@ -229,8 +243,9 @@ struct CashBacktestReportPage: View {
             }
             NavigationLink("查看逐笔账目与逐日现金") { CashBacktestLedgerPage(result: result) }
                 .buttonStyle(PrimaryPageButtonStyle()).accessibilityIdentifier("cash-report-ledger")
-            NavigationLink("现金整手样本外验证") { CashValidationPage(windows: windows, strategy: result.strategy) }
+            NavigationLink("现金整手样本外验证") { CashValidationPage(windows: windows, strategy: result.strategy, stock: stock, source: source) }
                 .buttonStyle(PrimaryPageButtonStyle())
+                .accessibilityIdentifier("cash-validation-entry")
         }
     }
 }
@@ -262,9 +277,30 @@ struct CashBacktestLedgerPage: View {
 struct CashValidationPage: View {
     let windows: [CashValidationWindow]
     let strategy: Strategy
+    let stock: StockRef
+    let source: String
+    @State private var expanded = false
     var body: some View {
         AppPage(title: "现金整手样本外验证") {
-            Text("训练120日、验证60日。只用训练段选择双均线参数；训练和验证使用相同初始现金、整手、费用与滑点。各段独立起账，期末持股按收盘估值，不拼接组合收益。") .font(.subheadline)
+            SpaceCard {
+                Label("验证设置", systemImage: "slider.horizontal.3").font(.title3.weight(.semibold))
+                Text("只用训练段选择双均线参数；各段独立起账，不拼接组合收益。")
+                if let first = windows.first {
+                    Text("实际训练\(first.training.days.count)日 → 验证\(first.validation.days.count)日 → 按验证窗口滚动")
+                }
+                DisclosureGroup(isExpanded: $expanded) {
+                    ForEach(windows) { window in
+                        Text("\(window.chosen.text) · 训练\(window.training.days.count)日/验证\(window.validation.days.count)日")
+                        Text(String(format: "训练与验证各自初始现金 %.2f · 每手 %d股 · 每边费 %.4f%% · 滑点 %.4f%%", window.validation.parameters.initialCash, window.validation.parameters.lotSize ?? 0, window.validation.parameters.feeRate * 100, window.validation.parameters.slippageRate * 100))
+                    }
+                    Text("计算版本：现金整手v1；候选均线5/20、10/30、5/60、10/60，仅训练期末资产选优；验证数据不参与选参。")
+                    Text(CashBacktestResult.executionNote).font(.caption)
+                } label: { Label("实际参数与计算版本", systemImage: "square.stack.3d.up") }
+            }
+            SpaceCard {
+                Label("结论", systemImage: "exclamationmark.circle").font(.title3.weight(.semibold))
+                Text(windows.isEmpty ? "没有完整验证窗口，不生成结论。" : "已完成\(windows.count)段独立样本外验证；逐段比较策略与同成本买入持有基准，不将历史收益作为未来保证。")
+            }
             if strategy != .dualMA { Text("本策略暂不支持现金样本外；不替换成旧比例净值。") }
             else if windows.isEmpty { Text("所选区间不足完整训练和验证窗口，不补造样本外统计。") }
             ForEach(windows) { window in
@@ -273,8 +309,12 @@ struct CashValidationPage: View {
                     Text("训练 \(window.training.parameters.startDate) 至 \(window.training.parameters.endDate)")
                     Text("验证 \(window.validation.parameters.startDate) 至 \(window.validation.parameters.endDate)")
                     Text(String(format: "验证收益 %.2f%% · 最大回撤 %.2f%%", window.validation.returnPct, window.validation.maxDrawdownPct))
+                    if let benchmark = window.validation.benchmark {
+                        Text(String(format: "同期同成本基准 %.2f%% · 基准差 %+.2f个百分点", benchmark.returnPct, window.validation.returnPct - benchmark.returnPct))
+                    }
                     Text(String(format: "初始资金 %.2f · 每手 %d股 · 每边费用 %.4f%% · 滑点 %.4f%%", window.validation.parameters.initialCash, window.validation.parameters.lotSize ?? 0, window.validation.parameters.feeRate * 100, window.validation.parameters.slippageRate * 100))
                     NavigationLink("本验证段实际账目") { CashBacktestLedgerPage(result: window.validation) }
+                    NavigationLink("本验证段策略与基准报告") { CashBacktestReportPage(result: window.validation, windows: [], stock: stock, source: source) }
                 }
             }
         }

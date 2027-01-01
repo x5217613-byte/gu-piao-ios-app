@@ -96,7 +96,26 @@ final class EvidenceInteractionTests: XCTestCase {
         XCTAssertTrue(basis.label.contains("CNY / H股 HKD")); XCTAssertTrue(basis.label.contains("8.000"))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "演示汇率，非真实汇率 · 来源时刻")).firstMatch.exists)
         capture(app, "37-ah--ui-valid-pair-fx-currencies")
+        let formula = app.buttons["展开计算公式"]; reveal(formula, app); formula.tap()
+        let calculation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "CNY/HKD）− 1 = 25.00%")).firstMatch
+        reveal(calculation, app); capture(app, "37-ah--ui-formula-expanded")
+        let library = app.buttons["ah-pair-library"]; reveal(library, app); library.tap()
+        XCTAssertTrue(app.navigationBars["已有AH配对库"].waitForExistence(timeout: 5))
+        capture(app, "37-ah--ui-existing-pair-library")
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
+    }
+    func test36RiskDetailsAndScenarioBasisUseProductionNavigation() {
+        let app = launch(), hash = app.staticTexts["test-disk-hash"].label
+        openAccount(app, page: "查看报告")
+        let details = app.buttons["查看持仓明细"]; reveal(details, app); details.tap()
+        XCTAssertTrue(app.navigationBars["同币持仓明细"].waitForExistence(timeout: 5))
+        capture(app, "36-portfolio-risk--ui-holding-details")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let basis = app.buttons["查看情景依据"]; reveal(basis, app); basis.tap()
+        XCTAssertTrue(app.navigationBars["情景依据"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "不合并CNY与HKD")).firstMatch.exists)
+        capture(app, "36-portfolio-risk--ui-scenario-basis")
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
     }
     func test06And07And26OriginalAnnouncementAndBodyParseFailure() {
         let app = launch(research: true), hash = app.staticTexts["test-disk-hash"].label

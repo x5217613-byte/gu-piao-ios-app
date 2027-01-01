@@ -253,15 +253,24 @@ struct StockPositionRiskPage: View {
             ForEach(accounts) { account in
                 SpaceCard {
                     Text(account.name).font(.headline)
-                    let total = vm.accountValue(account)
+                    let statistic = AccountStatistics.calculate(cash: account.cash,
+                        currency: vm.accountSafety[account.id]?.currency ?? "",
+                        positions: account.positions.map { position in
+                            StatisticHolding(code: position.code, shares: position.shares, currency: position.market.currencyCode,
+                                currentPrice: QuoteValidation.currentPrice(vm.quotes[position.id]))
+                        })
+                    let total = vm.accountSafety[account.id]?.migration == .confirmed ? (statistic?.equity ?? .nan) : .nan
                     if total.isFinite, total > 0, let q = vm.quotes[context.stock.id], let price = QuoteValidation.currentPrice(q), let position = account.positions.first(where: { $0.id == context.stock.id }) {
                         let value = price * Double(position.shares)
-                        Text("占含现金总资产 \(String(format: "%.1f%%", value / total * 100))").font(.title2.weight(.semibold))
+                        Label("结论：占含现金总资产 \(String(format: "%.1f%%", value / total * 100))", systemImage: "exclamationmark.circle").font(.title2.weight(.semibold))
+                            .padding().frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                        Text("仓位结构 · 同一币种账户").font(.headline)
                         AllocationRing(fraction: value / total, label: "本标的 \(String(format: "%.1f%%", value / total * 100))\n现金 \(String(format: "%.1f%%", account.cash / total * 100))\n其他持仓 \(String(format: "%.1f%%", max(0, total - account.cash - value) / total * 100))")
                         ForEach([5, 10], id: \.self) { drop in
                             LabeledContent("假设本股下跌\(drop)%", value: "账户约-\(String(format: "%.1f%%", value * Double(drop) / total))")
                         }
                         Text("只改变本股价格，现金及其他持仓不变；情景测算，不是预测。") .font(.caption).foregroundStyle(.secondary)
+                        Label("单股占比越高，账户对该股价格变化越敏感；不据此预测未来风险概率。", systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(.orange)
                     } else { Text("账户币种待核对或估值覆盖不足，暂不计算精确占比。") }
                     NavigationLink("查看对应模拟账户") { AccountDetailPage(context: AccountPageContext(accountID: account.id)) }.buttonStyle(PrimaryPageButtonStyle())
                 }

@@ -85,7 +85,7 @@ final class PageRenderingTests: XCTestCase {
             ("12-board-lot", AnyView(BoardLotPage(context: StockPageContext(stock: StockRef(code: "00700", name: "测试夹具港股", market: .hk)))), .watch),
             ("13-backtest-config", AnyView(BacktestView()), .backtest),
             ("14-backtest-results", AnyView(CashBacktestReportPage(result: cashResult, windows: cashWindows, stock: stock, source: "测试夹具生成的确定性历史；非真实行情，不入生产账户")), .backtest),
-            ("15-walk-forward", AnyView(CashValidationPage(windows: cashWindows, strategy: .dualMA)), .backtest),
+            ("15-walk-forward", AnyView(CashValidationPage(windows: cashWindows, strategy: .dualMA, stock: stock, source: "确定性演示历史，非真实行情")), .backtest),
             ("16-accounts", AnyView(AccountListPage()), .paper), ("17-account-detail", AnyView(AccountDetailPage(context: context)), .paper),
             ("18-holdings", AnyView(AccountHoldingsPage(context: context)), .paper), ("19-ledger", AnyView(AccountLedgerPage(context: context)), .paper),
             ("20-trade-review", AnyView(AccountReviewPage(context: context, now: now)), .paper),

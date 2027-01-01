@@ -78,12 +78,22 @@ struct CashBacktestResult {
     let days: [CashBacktestDay]
     let trades: [CashBacktestTrade]
     let maxDrawdownPct: Double
+    var benchmark: CashBenchmarkResult? = nil
     var finalEquity: Double { days.last?.equity ?? parameters.initialCash }
     var returnPct: Double { (finalEquity / parameters.initialCash - 1) * 100 }
     var fees: Double { trades.reduce(0) { $0 + $1.fee } }
     var slippageCost: Double { trades.reduce(0) { $0 + $1.slippageCost } }
     static let executionNote = "研究成交假设：前一交易日收盘后生成信号，下一交易日收盘价买入加滑点、卖出减滑点；不按前日收盘成交、不提前获得当日涨幅。仅有前复权收盘数据，不代表真实开盘价或可成交量；未模拟停牌、涨跌停、分红现金及复权股数变化。期末按收盘价估值，不强制平仓。"
     static let feeNote = "手续费为自定义全部费用情景率，每次买入、卖出各收一次（单边），不是往返合计；成交金额四舍五入至分，费用向上取整至分。滑点计入成交价，不再重复扣现金。不是券商实际税费规则。"
+}
+
+struct CashBenchmarkResult {
+    let days: [CashBacktestDay]
+    let trades: [CashBacktestTrade]
+    let initialCash: Double
+    var finalEquity: Double { days.last?.equity ?? initialCash }
+    var returnPct: Double { (finalEquity / initialCash - 1) * 100 }
+    static let note = "基准为预先固定买入持有：同一历史、起止区间、初始现金、整手及每边费用滑点；在区间首个有前日观测的收盘尝试买入，之后只持有，不择时。资金不足则保留现金，期末不强平、不扣假想卖出费。不是无成本指数收益。"
 }
 
 enum CashBacktester {
@@ -115,8 +125,12 @@ enum CashBacktester {
             }
             signals = maSignals(closes, parameters: movingAverage)
         } else { signals = Backtester.positionSignals(closes: closes, strategy: strategy) }
-        return try execute(lines: prefix, signals: signals, parameters: parameters,
-                           strategy: strategy, movingAverage: movingAverage)
+        var result = try execute(lines: prefix, signals: signals, parameters: parameters,
+                                 strategy: strategy, movingAverage: movingAverage)
+        let holding = try execute(lines: prefix, signals: Array(repeating: true, count: prefix.count),
+                                  parameters: parameters, strategy: strategy, singleBuyAttempt: true)
+        result.benchmark = CashBenchmarkResult(days: holding.days, trades: holding.trades, initialCash: parameters.initialCash)
+        return result
     }
 
     static func maSignals(_ closes: [Double], parameters: CashMAParameters) -> [Bool] {
@@ -131,12 +145,14 @@ enum CashBacktester {
     /// Signals refer to the close of their own day. Execution ONLY reads i-1.
     /// Also used by deterministic execution tests; no production UI accepts supplied signals.
     static func execute(lines: [KLine], signals: [Bool], parameters: CashBacktestParameters,
-                        strategy: Strategy, movingAverage: CashMAParameters? = nil) throws -> CashBacktestResult {
+                        strategy: Strategy, movingAverage: CashMAParameters? = nil,
+                        singleBuyAttempt: Bool = false) throws -> CashBacktestResult {
         _ = try parameters.validated()
         guard lines.count == signals.count, let lot = parameters.lotSize else { throw CashBacktestError.invalid("信号或交易单位无效") }
         var cash = parameters.initialCash, shares = 0
         var days: [CashBacktestDay] = [], trades: [CashBacktestTrade] = []
         var peak = cash, drawdown = 0.0
+        var attemptedBuy = false
         func cents(_ value: Double) -> Double { (value * 100).rounded() / 100 }
         func fee(_ gross: Double) -> Double { ceil(gross * parameters.feeRate * 100 - 1e-9) / 100 }
         for i in lines.indices where lines[i].date >= parameters.startDate && lines[i].date <= parameters.endDate {
@@ -144,7 +160,8 @@ enum CashBacktester {
             var note = i == 0 ? "首日无前日信号，不成交" : "保持现金或原持仓"
             if i > 0 {
                 let buying = signals[i - 1]
-                if (buying && shares == 0) || (!buying && shares > 0) {
+                if (buying && shares == 0 && !(singleBuyAttempt && attemptedBuy)) || (!buying && shares > 0) {
+                    if buying { attemptedBuy = true }
                     let price = line.close * (1 + (buying ? parameters.slippageRate : -parameters.slippageRate))
                     let affordableLots = floor(cash / (price * (1 + parameters.feeRate)) / Double(lot))
                     guard price.isFinite, price > 0, affordableLots.isFinite,

@@ -61,7 +61,8 @@ struct AccountRiskReportView: View {
                     }
                     SpaceCard {
                         if let top = ordered.first, let price = QuoteValidation.currentPrice(vm.quotes[top.id]) {
-                            Text("单股最高占总资产 \(String(format: "%.1f%%", price * Double(top.shares) / equity * 100))").font(.title2.weight(.semibold))
+                            Label("结论：单股最高占总资产 \(String(format: "%.1f%%", price * Double(top.shares) / equity * 100))", systemImage: "exclamationmark.triangle").font(.title2.weight(.semibold))
+                                .padding().background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                             Text(top.name).foregroundStyle(.secondary)
                         } else { Text("当前空仓，资产为现金").font(.headline) }
                         Text("总资产 \(vm.accountMoney(equity, account: account))；现金已计入分母").font(.subheadline)
@@ -86,6 +87,26 @@ struct AccountRiskReportView: View {
                         }
                         Text("只改变持仓价格，现金不变；未计额外交易费用。这是情景测算，不是未来概率或预测。") .font(.caption).foregroundStyle(.secondary)
                     }
+                    NavigationLink {
+                        AppPage(title: "同币持仓明细") {
+                            Text("\(currency) · 总资产含现金 \(vm.accountMoney(equity, account: account))")
+                            ForEach(ordered) { position in
+                                if let price = QuoteValidation.currentPrice(vm.quotes[position.id]) {
+                                    LabeledContent(position.name, value: "\(position.shares)股 · \(vm.accountMoney(price * Double(position.shares), account: account))")
+                                }
+                            }
+                            LabeledContent("现金", value: vm.accountMoney(account.cash, account: account))
+                        }
+                    } label: { Label("查看持仓明细", systemImage: "doc.text") }
+                    NavigationLink {
+                        AppPage(title: "情景依据") {
+                            Text("仅对本账户同币种有效估值持仓施加统一价格跌幅，现金保持不变；不合并CNY与HKD。")
+                            Text("损失 = 有效持仓市值 × 跌幅；总资产变化比例 = 损失 ÷（现金 + 全部有效持仓市值）。缺任一持仓有效价格则不输出精确占比。")
+                            Text("市值 \(vm.accountMoney(value.knownMarketValue, account: account))；现金 \(vm.accountMoney(account.cash, account: account))")
+                            Text("5%损失 \(vm.accountMoney(value.knownMarketValue * 0.05, account: account))；10%损失 \(vm.accountMoney(value.knownMarketValue * 0.1, account: account))")
+                            Text("未模拟卖出、交易成本、流动性、停牌或相关性变化；没有未来概率，不作预测。")
+                        }
+                    } label: { Label("查看情景依据", systemImage: "book") }
                 } else if value.equity == 0 {
                     SpaceCard {
                         Text("当前总资产为零").font(.headline)

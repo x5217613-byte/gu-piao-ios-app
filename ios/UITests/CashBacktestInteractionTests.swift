@@ -69,6 +69,7 @@ final class CashBacktestInteractionTests: XCTestCase {
         assertValue("cash-report-equity", contains: "1319.76", in: app)
         assertValue("cash-report-cash", contains: "66.76", in: app)
         assertValue("cash-report-shares", contains: "70股", in: app)
+        XCTAssertTrue(app.staticTexts["cash-benchmark-summary"].label.contains("53.43%"))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "非真实行情")).firstMatch.exists)
         capture(app, "14-backtest-results--ui-cash-known-totals")
         let ledger = app.buttons["cash-report-ledger"]; reveal(ledger, in: app); ledger.tap()
@@ -77,5 +78,32 @@ final class CashBacktestInteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "手续费 9.24")).firstMatch.exists)
         capture(app, "14-backtest-ledger--ui-cash-known-fill")
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "Research and demo results must never commit to the ledger")
+    }
+
+    func testCashValidationProductionParametersExpandAndSegmentLedger() {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchEnvironment["GUPIAO_UI_TEST_CASH_BACKTEST"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_CASH_VALIDATION"] = "1"
+        app.launch()
+        let revision = app.staticTexts["test-ledger-revision"].label
+        app.tabBars.buttons["回测"].tap()
+        replace(app.textFields["cash-initial-capital"], with: "1000", in: app)
+        let advanced = app.buttons["高级参数与交易假设"]; reveal(advanced, in: app); advanced.tap()
+        replace(app.textFields["cash-lot-size"], with: "10", in: app)
+        let acknowledgement = app.switches["cash-lot-acknowledgement"]; reveal(acknowledgement, in: app)
+        acknowledgement.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let run = app.buttons["cash-backtest-run"]; reveal(run, in: app); run.tap()
+        let validation = app.buttons["cash-validation-entry"]; reveal(validation, in: app); validation.tap()
+        XCTAssertTrue(app.staticTexts["验证设置"].waitForExistence(timeout: 5))
+        let parameters = app.buttons["实际参数与计算版本"]; reveal(parameters, in: app); parameters.tap()
+        let actual = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "训练与验证各自初始现金 1000.00")).firstMatch
+        reveal(actual, in: app); XCTAssertTrue(actual.label.contains("每手 10股"))
+        capture(app, "15-walk-forward--ui-cash-parameters-expanded")
+        let ledger = app.buttons["本验证段实际账目"].firstMatch; reveal(ledger, in: app); ledger.tap()
+        XCTAssertTrue(app.navigationBars["回测逐笔账目"].waitForExistence(timeout: 5))
+        capture(app, "15-walk-forward--ui-cash-segment-ledger")
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
     }
 }
