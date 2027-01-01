@@ -117,6 +117,8 @@ struct RollingWindowResult {
 }
 
 struct RollingOOSResult {
+    var trainDays: Int = 120
+    var testDays: Int = 60
     var windows: [RollingWindowResult] = []
     var compoundedPct: Double = 0
     var note: String {
@@ -135,6 +137,7 @@ enum RollingOutOfSample {
                                   feeRate: Double = 0.0015) -> RollingOOSResult {
         let candidates: [(Int, Int)] = [(5, 20), (10, 30), (5, 60), (10, 60)]
         var result = RollingOOSResult()
+        result.trainDays = trainDays; result.testDays = testDays
         guard trainDays >= 70, testDays > 0, closes.count >= trainDays + testDays
         else { return result }
         var compounded = 1.0

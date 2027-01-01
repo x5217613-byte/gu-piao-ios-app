@@ -54,6 +54,7 @@ jobs:
             -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" \
             -only-testing:GuPiaoTests \
+            -only-testing:GuPiaoUITests \
             -derivedDataPath build-test \
             -resultBundlePath TestResults.xcresult \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO

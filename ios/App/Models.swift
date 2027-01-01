@@ -323,6 +323,7 @@ struct PaperAccount: Codable, Identifiable {
 /// 触发后自动解除布防（armed=false），价格回到另一侧才重新布防，防刷屏。
 /// 旧备份没有此结构；字段缺失时给默认值，向后兼容。
 struct PriceAlert: Codable, Identifiable {
+    var ruleVersion: Int = 1
     var id: UUID = UUID()
     var code: String
     var name: String
@@ -333,7 +334,7 @@ struct PriceAlert: Codable, Identifiable {
     var targetChangePct: Double? = nil
     var repeatMode: String = "repeat" // once / repeat；旧规则保持重复
     var validRule: Bool {
-        ["高于", "低于"].contains(direction) && ["once", "repeat"].contains(repeatMode) && triggerCount >= 0 &&
+        ruleVersion > 0 && ["高于", "低于"].contains(direction) && ["once", "repeat"].contains(repeatMode) && triggerCount >= 0 &&
         (condition == "price" ? targetPrice.isFinite && targetPrice > 0 :
             condition == "change" && targetChangePct.map { $0.isFinite && $0 >= -100 && $0 <= 10000 } == true)
     }
@@ -349,6 +350,7 @@ struct PriceAlert: Codable, Identifiable {
     var stockId: String { "\(market.rawValue):\(code)" }
     var displayCode: String { market == .hk ? "\(code).HK" : code }
     enum CodingKeys: String, CodingKey {
+        case ruleVersion
         case missingCondition, missingRepeatMode, id, code, name, market, direction, targetPrice, condition, targetChangePct, repeatMode, enabled, armed, triggerCount, expiresAt, lastCheckedAt, stateNote
     }
     init(id: UUID = UUID(), code: String, name: String, market: StockMarket = .a,
@@ -365,6 +367,7 @@ struct PriceAlert: Codable, Identifiable {
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        ruleVersion = try c.decodeIfPresent(Int.self, forKey: .ruleVersion) ?? 1
         id = try c.decode(UUID.self, forKey: .id)
         code = try c.decode(String.self, forKey: .code)
         name = try c.decode(String.self, forKey: .name)

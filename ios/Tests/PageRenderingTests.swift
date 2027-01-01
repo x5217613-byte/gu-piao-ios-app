@@ -131,6 +131,8 @@ final class PageRenderingTests: XCTestCase {
         try capture(name: "43-empty--light", view: AnyView(WatchlistLandingPage()), tab: .watch, vm: vm, root: root, dark: false, large: false)
         vm.watchlist = originalWatch; vm.quotes = [:]; vm.refreshingQuotes = true
         try capture(name: "44-loading--light", view: AnyView(HomeView(tab: .constant(0))), tab: .home, vm: vm, root: root, dark: false, large: false)
+        try capture(name: "44-loading--bottom", view: AnyView(HomeView(tab: .constant(0))), tab: .home, vm: vm, root: root, dark: false, large: false, scrollToBottom: true)
+        XCTAssertTrue(vm.refreshingQuotes); XCTAssertTrue(vm.quotes.isEmpty)
         vm.refreshingQuotes = false; vm.quotes = originalQuotes
         vm.mood.problemNote = "测试夹具：本次更新失败；以下为原日期历史参考，不是新数据"
         vm.mood.sourceNote = "测试夹具来源；原数据2026-12-30 15:00；失败尝试2026-12-31 10:00，时刻分开"
@@ -140,11 +142,15 @@ final class PageRenderingTests: XCTestCase {
         stale.crossNote = "测试夹具：数据已过期，相关信号与模拟暂停"; stale.currentPriceValid = false
         vm.quotes[stock.id] = stale
         try capture(name: "46-expired--light", view: AnyView(StockDetailView(stock: stock)), tab: .watch, vm: vm, root: root, dark: false, large: false)
+        try capture(name: "46-expired--bottom", view: AnyView(StockDetailView(stock: stock)), tab: .watch, vm: vm, root: root, dark: false, large: false, scrollToBottom: true)
+        XCTAssertFalse(DataFreshness.canTrigger(try XCTUnwrap(vm.quotes[stock.id])))
         var conflict = quote
         conflict.trusted = false; conflict.currentPriceValid = false; conflict.crossNote = "测试夹具：双源冲突，不取平均，第三源不裁决"
         conflict.referenceQuotes = [QuoteReference(source: "测试腾讯", price: 10, time: now), QuoteReference(source: "测试新浪", price: 10.2, time: now)]
         vm.quotes[stock.id] = conflict
         try capture(name: "47-conflict--light", view: AnyView(StockDetailView(stock: stock)), tab: .watch, vm: vm, root: root, dark: false, large: false)
+        try capture(name: "47-conflict--bottom", view: AnyView(StockDetailView(stock: stock)), tab: .watch, vm: vm, root: root, dark: false, large: false, scrollToBottom: true)
+        XCTAssertFalse(DataFreshness.canTrigger(try XCTUnwrap(vm.quotes[stock.id])))
         vm.quotes = originalQuotes
         let pageNames = pages.map { $0.0 } + ["43-empty", "44-loading", "45-failed-stale", "46-expired", "47-conflict"]
         let pageIDs = Set(pageNames.map { String($0.prefix(2)) })
@@ -161,6 +167,8 @@ final class PageRenderingTests: XCTestCase {
         UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
         UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
         try capture(name: "25-news-hub--large-type", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true)
+        try capture(name: "25-news-hub--large-type-bottom", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true, scrollToBottom: true)
+        try capture(name: "38-price-alert-edit--light", view: AnyView(PriceAlertCreationPage(stock: stock, editing: vm.priceAlerts[0])), tab: .more, vm: vm, root: root, dark: false, large: false)
         // Critical forms retain their real production scroll view at compact width
         // and accessibility text size. These are fixtures, not keyboard interaction tests.
         let compactSize = CGSize(width: 320, height: 568)
@@ -178,7 +186,7 @@ final class PageRenderingTests: XCTestCase {
         try capture(name: "39-price-alert-change-repeat--dark", view: changeForm, tab: .more, vm: vm, root: root,
                     dark: true, large: false)
         XCTAssertEqual(DenyFixtureNetwork.attempted, 0, "候选截图不得请求真实网络")
-        print("RENDER_EVIDENCE \(pages.count + 12 + bottomPageIDs.count) PNGs; test fixture only; no visual acceptance claimed")
+        print("RENDER_EVIDENCE \(pages.count + 17 + bottomPageIDs.count) PNGs; test fixture only; no visual acceptance claimed")
     }
     private func capture(name: String, view: AnyView, tab: PrimaryTab, vm: AppViewModel, root: URL, dark: Bool, large: Bool,
                          scrollToBottom: Bool = false, size: CGSize = CGSize(width: 390, height: 844)) throws {

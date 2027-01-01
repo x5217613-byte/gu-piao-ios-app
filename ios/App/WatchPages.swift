@@ -136,16 +136,20 @@ struct PriceAlertCreationPage: View {
     @EnvironmentObject var vm: AppViewModel
     @Environment(\.dismiss) private var dismiss
     let stock: StockRef
+    private let editing: PriceAlert?
     @State private var condition = "price"
     @State private var direction = "高于"
     @State private var target = ""
     @State private var repeatMode = "once"
     @State private var message = ""
-    init(stock: StockRef, condition: String = "price", target: String = "", repeatMode: String = "once") {
+    @FocusState private var targetFocused: Bool
+    init(stock: StockRef, condition: String = "price", target: String = "", repeatMode: String = "once", editing: PriceAlert? = nil) {
         self.stock = stock
-        _condition = State(initialValue: condition)
-        _target = State(initialValue: target)
-        _repeatMode = State(initialValue: repeatMode)
+        self.editing = editing
+        _condition = State(initialValue: editing?.condition ?? condition)
+        _direction = State(initialValue: editing?.direction ?? "高于")
+        _target = State(initialValue: editing.map { String($0.condition == "price" ? $0.targetPrice : ($0.targetChangePct ?? 0)) } ?? target)
+        _repeatMode = State(initialValue: editing?.repeatMode ?? repeatMode)
     }
     private var rule: PriceAlert? {
         guard let value = Double(target.trimmingCharacters(in: .whitespaces)), value.isFinite else { return nil }
@@ -155,7 +159,7 @@ struct PriceAlertCreationPage: View {
         return candidate.validRule ? candidate : nil
     }
     var body: some View {
-        AppPage(title: "创建价格提醒") {
+        AppPage(title: editing == nil ? "创建价格提醒" : "编辑价格提醒") {
             Text("\(stock.name) · \(stock.displayCode)").font(.title3.weight(.semibold))
             Text("\(stock.market.badge) · \(stock.market.currencyName)").foregroundStyle(.secondary)
             SpaceCard {
@@ -165,6 +169,7 @@ struct PriceAlertCreationPage: View {
                 TextField(condition == "price" ? "阈值（\(stock.market.currencyName)）" : "当日涨跌幅阈值（%，跌幅填负数）", text: $target)
                     .font(.title2.weight(.semibold)).monospacedDigit()
                     .textFieldStyle(.roundedBorder).keyboardType(condition == "price" ? .decimalPad : .numbersAndPunctuation).frame(minHeight: 48)
+                    .focused($targetFocused).accessibilityIdentifier("price-alert-threshold")
                 Text("重复设置").font(.headline)
                 selectionRow([("一次", "once"), ("重复", "repeat")], selection: $repeatMode)
                 Text(repeatMode == "once" ? "首次满足条件后结束；暂停或恢复不会抹去已触发记录。" : "触发后须用有效数据回到阈值另一侧，才重新布防；持续满足不会刷屏。")
@@ -179,13 +184,18 @@ struct PriceAlertCreationPage: View {
             }
             if let rule { Text("预览：\(condition == "change" ? "当日涨跌幅" : "价格")\(direction) \(rule.thresholdText)，且行情通过新鲜度与双源校验时记录提醒。") }
             Button("保存提醒") {
+                targetFocused = false
                 guard let rule else { return }
-                if vm.commitLedger(change: { $0.priceAlerts.append(rule) }) { dismiss() }
+                let saved = editing.map { vm.editPriceAlert($0, replacement: rule) } ?? vm.commitLedger(change: { $0.priceAlerts.append(rule) })
+                if saved { dismiss() }
                 else { message = vm.ledgerError ?? "保存未完成，请重试" }
             }.buttonStyle(PrimaryPageButtonStyle()).disabled(rule == nil || vm.ledger == nil)
+            Button("取消，保留原规则") { targetFocused = false; dismiss() }.frame(minHeight: 44).accessibilityIdentifier("price-alert-cancel")
+            if let editing { Text("当前版本 v\(editing.ruleVersion)；保存生成新版本，保留触发审计。已完成的一次提醒不会复活，修改后须以有效行情重新布防。").font(.caption) }
             if !message.isEmpty { Text(message).foregroundStyle(Color.warningGPT) }
             Text(PriceAlertEngine.foregroundNote).font(.caption).foregroundStyle(.secondary)
         }
+        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成输入") { targetFocused = false } } }
     }
     private func selectionRow(_ options: [(String, String)], selection: Binding<String>) -> some View {
         HStack(spacing: 4) {

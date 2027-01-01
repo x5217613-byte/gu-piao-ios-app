@@ -41,6 +41,17 @@ targets:
         GENERATE_INFOPLIST_FILE: "YES"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/GuPiao.app/GuPiao"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  GuPiaoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: GuPiao
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rodrigo.gupiao.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
 # 显式声明 scheme 的 Test 动作包含 GuPiaoTests：
 # 否则 XcodeGen 自动生成的 GuPiao scheme 可能没有测试目标，
 # CI 里 xcodebuild test 会报 scheme 未配置测试 / 无测试包。
@@ -50,11 +61,13 @@ schemes:
       targets:
         GuPiao: all
         GuPiaoTests: [test]
+        GuPiaoUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - GuPiaoTests
+        - GuPiaoUITests
     archive:
       config: Release

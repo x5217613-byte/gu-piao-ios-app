@@ -138,6 +138,11 @@ struct BacktestRollingResultPage: View {
             }
             Text("训练仅使用各段之前的历史；不使用未来数据。不同区间结果可能差异很大。")
                 .font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup("训练参数与计算版本") {
+                Text("计算版本：双均线滚动验证 v1；每段参数与训练/验证范围见上方实际结果。")
+                if let rolling = snapshot.rolling { Text("训练窗口 \(rolling.trainDays)日；验证窗口 \(rolling.testDays)日；候选快/慢均线 5/20、10/30、5/60、10/60。") }
+                Text("参数仅由训练段选择，验证段不参与选参；历史不足时不生成结果。")
+            }
         }
     }
 }

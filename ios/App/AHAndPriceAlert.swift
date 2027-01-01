@@ -270,7 +270,7 @@ struct PriceAlertsCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Text("\(alert.repeatMode == "once" ? "一次" : "重复") · 最近检查 \(DataFreshness.timeText(alert.lastCheckedAt))").font(.caption).foregroundStyle(.secondary)
                     HStack {
-                        NavigationLink("新建同标的规则") { PriceAlertCreationPage(stock: StockRef(code: alert.code, name: alert.name, market: alert.market)) }
+                        NavigationLink("编辑") { PriceAlertCreationPage(stock: StockRef(code: alert.code, name: alert.name, market: alert.market), editing: alert) }
                         Spacer()
                         Button("删除", role: .destructive) { _ = vm.commitLedger { $0.priceAlerts.removeAll { $0.id == alert.id } } }
                     }.frame(minHeight: 44)
