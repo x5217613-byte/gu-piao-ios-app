@@ -126,6 +126,13 @@ extension AppViewModel {
         for i in incoming.priceAlerts.indices {
             var alert = incoming.priceAlerts[i]
             if let old = current.priceAlerts.first(where: { $0.id == alert.id }) {
+                guard alert.code == old.code, alert.market == old.market, alert.direction == old.direction,
+                      (alert.missingCondition || alert.condition == old.condition), alert.targetPrice == old.targetPrice,
+                      alert.targetChangePct == old.targetChangePct, (alert.missingRepeatMode || alert.repeatMode == old.repeatMode) else {
+                    throw StateError.revisionConflict
+                }
+                if alert.missingCondition { alert.condition = old.condition }
+                if alert.missingRepeatMode { alert.repeatMode = old.repeatMode }
                 alert.triggerCount = max(alert.triggerCount, old.triggerCount)
                 if old.repeatMode == "once" { alert.repeatMode = "once" }
                 alert.armed = alert.armed && old.armed

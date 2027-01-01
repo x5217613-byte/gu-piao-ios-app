@@ -340,6 +340,8 @@ struct PriceAlert: Codable, Identifiable {
     var thresholdText: String { condition == "change" ? "\(targetChangePct.map { String(format: "%+.2f", $0) } ?? "未知")%" : "\(String(format: "%.3f", targetPrice))\(market.currencyName)" }
     var enabled: Bool = true
     var armed: Bool = true      // 是否布防中（触发后 false，回另一侧或重开才 true）
+    var missingCondition: Bool = false
+    var missingRepeatMode: Bool = false
     var triggerCount: Int = 0
     var expiresAt: Date? = nil       // 规则到期时间（nil=不过期）；旧备份无此字段
     var lastCheckedAt: Date? = nil   // 最近一次前台检查时间；旧备份无此字段
@@ -347,7 +349,7 @@ struct PriceAlert: Codable, Identifiable {
     var stockId: String { "\(market.rawValue):\(code)" }
     var displayCode: String { market == .hk ? "\(code).HK" : code }
     enum CodingKeys: String, CodingKey {
-        case id, code, name, market, direction, targetPrice, condition, targetChangePct, repeatMode, enabled, armed, triggerCount, expiresAt, lastCheckedAt, stateNote
+        case missingCondition, missingRepeatMode, id, code, name, market, direction, targetPrice, condition, targetChangePct, repeatMode, enabled, armed, triggerCount, expiresAt, lastCheckedAt, stateNote
     }
     init(id: UUID = UUID(), code: String, name: String, market: StockMarket = .a,
          direction: String, targetPrice: Double, enabled: Bool = true,
@@ -369,12 +371,17 @@ struct PriceAlert: Codable, Identifiable {
         market = try c.decodeIfPresent(StockMarket.self, forKey: .market) ?? .a
         direction = try c.decode(String.self, forKey: .direction)
         targetPrice = try c.decode(Double.self, forKey: .targetPrice)
+        missingCondition = try c.decodeIfPresent(Bool.self, forKey: .missingCondition) ?? !c.contains(.condition)
+        missingRepeatMode = try c.decodeIfPresent(Bool.self, forKey: .missingRepeatMode) ?? !c.contains(.repeatMode)
         condition = try c.decodeIfPresent(String.self, forKey: .condition) ?? "price"
         targetChangePct = try c.decodeIfPresent(Double.self, forKey: .targetChangePct)
         repeatMode = try c.decodeIfPresent(String.self, forKey: .repeatMode) ?? "repeat"
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        armed = try c.decodeIfPresent(Bool.self, forKey: .armed) ?? true
+        armed = try c.decodeIfPresent(Bool.self, forKey: .armed) ?? false
         triggerCount = try c.decodeIfPresent(Int.self, forKey: .triggerCount) ?? 0
+        if !c.contains(.condition) || !c.contains(.repeatMode) || !c.contains(.triggerCount) {
+            enabled = false; armed = false
+        }
         expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
         lastCheckedAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
         stateNote = try c.decodeIfPresent(String.self, forKey: .stateNote)
