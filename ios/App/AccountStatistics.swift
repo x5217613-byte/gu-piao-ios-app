@@ -86,6 +86,12 @@ struct AccountRiskReportView: View {
                         }
                         Text("只改变持仓价格，现金不变；未计额外交易费用。这是情景测算，不是未来概率或预测。") .font(.caption).foregroundStyle(.secondary)
                     }
+                } else if value.equity == 0 {
+                    SpaceCard {
+                        Text("当前总资产为零").font(.headline)
+                        Text(vm.accountMoney(0, account: account))
+                        Text("没有持仓或现金，不计算占比与下跌比例。").font(.subheadline).foregroundStyle(.secondary)
+                    }
                 } else {
                     SpaceCard {
                         Text("总资产待完整有效估值").font(.headline)

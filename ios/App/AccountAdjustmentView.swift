@@ -23,9 +23,11 @@ struct AccountAdjustmentView: View {
         AppPage(title: "持仓导入 · 选择资料") {
             ImportStepHeading(step: 1, title: "先选择资料")
             SpaceCard {
-                CardTitle(title: "导入来源", sub: "记账持仓校准 · 不生成成交")
-                Text("目标：\(vm.accounts.first { $0.id == accountID }?.name ?? "未知账户") · \(vm.accountSafety[accountID]?.currency ?? "币种待核对")")
-                Text("仅记账持仓校准，不生成成交，不改本金，不猜测外部流入。旧独立持仓不会自动搬入。")
+                CardTitle(title: "目标账户", sub: vm.accounts.first { $0.id == accountID }?.name ?? "未知账户")
+                Text("\(vm.accountSafety[accountID]?.market?.displayName ?? "市场待核对") · \(vm.accountSafety[accountID]?.currency ?? "币种待核对")")
+            }
+            SpaceCard {
+                CardTitle(title: "选择资料来源", sub: "记账持仓校准 · 确认前不写入")
                 PhotosPicker(selection: $photoItems, maxSelectionCount: 3, matching: .images) {
                     CompactMenuRow(icon: "viewfinder", title: "截图本地识别", subtitle: "Vision本地处理，图片和文字不上传")
                 }.disabled(recognizing)
@@ -45,6 +47,7 @@ struct AccountAdjustmentView: View {
                     .disabled(recognizing || (source == "csv" ? csv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : rows.isEmpty))
                 if !message.isEmpty { Text(message).accessibilityIdentifier("adjustment-message") }
             }
+            Text("仅记账持仓校准，不生成成交，不改本金，不猜测外部流入。旧独立持仓不会自动搬入。").font(.caption).foregroundStyle(.secondary)
         }
         .navigationTitle("导入来源")
         .navigationDestination(for: AccountAdjustmentStep.self) { step in
@@ -126,7 +129,10 @@ struct AccountAdjustmentReviewPage: View {
             SpaceCard {
                 CardTitle(title: "逐项核对", sub: "目标账户市场币种明确后才能生成计划")
                 Text(vm.accounts.first { $0.id == accountID }?.name ?? "账户不存在")
-                ForEach($rows) { $row in
+                Text("\(vm.accountSafety[accountID]?.market?.displayName ?? "市场待核对") · \(vm.accountSafety[accountID]?.currency ?? "币种待核对")").foregroundStyle(.secondary)
+            }
+            ForEach($rows) { $row in
+                SpaceCard {
                     let rowID = row.id
                     HoldingAdjustmentRowEditor(row: $row)
                     Button("不导入此项", role: .destructive) { rows.removeAll { $0.id == rowID } }.frame(minHeight: 44)
@@ -170,6 +176,9 @@ struct AccountAdjustmentConfirmPage: View {
                     Text("新增 \(rows.filter { $0.action != "skip" && !existing.contains($0.position.id) }.count)只 · 合并 \(rows.filter { $0.action == "merge" && existing.contains($0.position.id) }.count)只 · 替换 \(rows.filter { $0.action == "replace" && existing.contains($0.position.id) }.count)只 · 跳过 \(rows.filter { $0.action == "skip" }.count)只")
                     Text("现金：\(vm.accountMoney(vm.accounts.first { $0.id == accountID }?.cash ?? 0, account: account)) → \(vm.accountMoney(account.cash, account: account))")
                     Text(cashChoice == "keep" ? "已选择：保留现有现金" : "已选择：填写新现金余额（独立现金校准审计）")
+                }
+                SpaceCard {
+                    Text("逐项变更预览").font(.headline)
                     ForEach(rows) { row in
                         let old = vm.accounts.first { $0.id == accountID }?.positions.first { $0.id == row.position.id }
                         let changed = account.positions.first { $0.id == row.position.id }
@@ -177,16 +186,23 @@ struct AccountAdjustmentConfirmPage: View {
                             .font(.headline)
                         Text("\(old?.shares ?? 0)股 / 每股成本\(String(format: "%.3f", old?.cost ?? 0)) → \(changed?.shares ?? 0)股 / 每股成本\(String(format: "%.3f", changed?.cost ?? 0))")
                             .font(.subheadline)
+                        Divider()
                     }
+                }
+                SpaceCard {
+                    Text("安全边界保留").font(.headline)
                     Text("本金保持\(vm.accountMoney(account.principal, account: account))；持仓\(account.positions.count)只。买入日未知，A股卖出暂停；绩效待建立基线，此前区间不可比。暂停边界保留。")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 16) {
                     if vm.ledger?.state.revision != plan.baseRevision {
                         Text("原账已有变化，预览失效。请返回重新核对。").foregroundStyle(Color.warningGPT)
                     }
                     Button("确认导入到模拟账户", action: confirm).buttonStyle(PrimaryPageButtonStyle())
                         .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision)
-                    Button("返回修改/取消", action: cancel).buttonStyle(.bordered)
-                        .frame(maxWidth: .infinity, minHeight: 48).padding(.bottom, 24)
+                    Button(action: cancel) {
+                        Text("返回修改/取消").frame(maxWidth: .infinity, minHeight: 48)
+                    }.buttonStyle(.bordered).padding(.bottom, 24)
                 }
             } else { Text("计划数据无效，未写入。请返回重新核对。") }
         }.navigationTitle("导入确认")
