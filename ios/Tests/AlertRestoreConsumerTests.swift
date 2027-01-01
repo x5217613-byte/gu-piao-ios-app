@@ -49,19 +49,36 @@ final class AlertRestoreConsumerTests: XCTestCase {
                 let keys = try XCTUnwrap(vm.ledger?.state.reminderDedupKeys)
                 var backup = vm.makeBackup(theme: "")
                 backup.version = 1; backup.ledger = nil
+                // Alert-only merge must not re-import the current account IDs.
+                // Keep the separate same-account merge rejection covered explicitly.
+                if mode == "merge" {
+                    XCTAssertThrowsError(try vm.previewRestore(backup, mode: mode)) { error in
+                        guard case StateError.revisionConflict = error else {
+                            return XCTFail("Expected account overlap conflict, got \(error)")
+                        }
+                    }
+                    backup.accounts = []
+                }
                 let bytes = try JSONEncoder().encode(alert)
                 var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
                 for key in ["condition", "repeatMode", "triggerCount", "missingCondition", "missingRepeatMode"] { fields.removeValue(forKey: key) }
                 let legacy = try JSONDecoder().decode(PriceAlert.self, from: JSONSerialization.data(withJSONObject: fields))
                 backup.priceAlerts = [legacy]
                 let revision = vm.ledger?.state.revision
+                let beforePreview = try Data(contentsOf: url)
                 _ = try vm.previewRestore(backup, mode: mode) // cancel is zero writes
                 XCTAssertEqual(vm.ledger?.state.revision, revision)
+                XCTAssertEqual(try Data(contentsOf: url), beforePreview)
                 let stale = try vm.previewRestore(backup, mode: mode)
                 XCTAssertTrue(vm.commitLedger { $0.theme = "changed" })
+                let afterChange = try Data(contentsOf: url)
                 XCTAssertFalse(vm.confirmRestore(stale))
+                XCTAssertEqual(try Data(contentsOf: url), afterChange, "CAS rejection must not write")
                 let plan = try vm.previewRestore(backup, mode: mode)
-                XCTAssertTrue(vm.confirmRestore(plan)); XCTAssertTrue(vm.confirmRestore(plan))
+                XCTAssertTrue(vm.confirmRestore(plan))
+                let afterRestore = try Data(contentsOf: url)
+                XCTAssertTrue(vm.confirmRestore(plan))
+                XCTAssertEqual(try Data(contentsOf: url), afterRestore, "Same request retry must not write")
                 XCTAssertEqual(vm.priceAlerts[0].repeatMode, repeatMode)
                 XCTAssertEqual(vm.priceAlerts[0].triggerCount, 1)
                 XCTAssertFalse(vm.priceAlerts[0].enabled); XCTAssertFalse(vm.priceAlerts[0].armed)
@@ -71,8 +88,17 @@ final class AlertRestoreConsumerTests: XCTestCase {
                 XCTAssertEqual(restarted.reminders.count, 1)
                 XCTAssertTrue(keys.isSubset(of: try XCTUnwrap(restarted.ledger?.state.reminderDedupKeys)))
                 var conflict = restarted.makeBackup(theme: "")
+                // Reach the alert rule guard, rather than the account overlap guard.
+                if mode == "merge" {
+                    conflict.ledger?.accounts = []
+                    conflict.ledger?.safety = [:]
+                }
                 conflict.ledger?.priceAlerts[0].targetPrice = 90
-                XCTAssertThrowsError(try restarted.previewRestore(conflict, mode: mode))
+                XCTAssertThrowsError(try restarted.previewRestore(conflict, mode: mode)) { error in
+                    guard case StateError.revisionConflict = error else {
+                        return XCTFail("Expected changed rule conflict, got \(error)")
+                    }
+                }
             }
         }
     }
