@@ -120,7 +120,7 @@ final class PageRenderingTests: XCTestCase {
         }
         // First-screen images cannot show whether long-page actions clear the tab bar.
         // Render the production scroll view at its bottom in this temporary fixture only.
-        let bottomPageIDs: Set<String> = ["17", "20", "22", "23", "38", "41"]
+        let bottomPageIDs: Set<String> = ["01", "04", "14", "15", "17", "20", "22", "23", "33", "34", "38", "41"]
         for (name, view, tab) in pages where bottomPageIDs.contains(String(name.prefix(2))) {
             try capture(name: name + "--bottom", view: view, tab: tab, vm: vm, root: root,
                         dark: false, large: false, scrollToBottom: true)
@@ -161,11 +161,27 @@ final class PageRenderingTests: XCTestCase {
         UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
         UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
         try capture(name: "25-news-hub--large-type", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true)
+        // Critical forms retain their real production scroll view at compact width
+        // and accessibility text size. These are fixtures, not keyboard interaction tests.
+        let compactSize = CGSize(width: 320, height: 568)
+        let changeForm = AnyView(PriceAlertCreationPage(stock: stock, condition: "change", target: "2", repeatMode: "repeat"))
+        try capture(name: "39-price-alert-change-repeat--small", view: changeForm, tab: .more, vm: vm, root: root,
+                    dark: false, large: false, size: compactSize)
+        try capture(name: "39-price-alert-change-repeat--small-bottom", view: changeForm, tab: .more, vm: vm, root: root,
+                    dark: false, large: false, scrollToBottom: true, size: compactSize)
+        for (name, view, tab) in pages where name.hasPrefix("20-") || name.hasPrefix("41-") {
+            try capture(name: name + "--large-type-bottom", view: view, tab: tab, vm: vm, root: root,
+                        dark: false, large: true, scrollToBottom: true)
+        }
+        UserDefaults.standard.set(AppTheme.obsidian.rawValue, forKey: "appThemeGPT")
+        UserDefaults.standard.set("dark", forKey: "appAppearanceGPT")
+        try capture(name: "39-price-alert-change-repeat--dark", view: changeForm, tab: .more, vm: vm, root: root,
+                    dark: true, large: false)
         XCTAssertEqual(DenyFixtureNetwork.attempted, 0, "候选截图不得请求真实网络")
-        print("RENDER_EVIDENCE \(pages.count + 7 + bottomPageIDs.count) PNGs; test fixture only; no visual acceptance claimed")
+        print("RENDER_EVIDENCE \(pages.count + 12 + bottomPageIDs.count) PNGs; test fixture only; no visual acceptance claimed")
     }
     private func capture(name: String, view: AnyView, tab: PrimaryTab, vm: AppViewModel, root: URL, dark: Bool, large: Bool,
-                         scrollToBottom: Bool = false) throws {
+                         scrollToBottom: Bool = false, size: CGSize = CGSize(width: 390, height: 844)) throws {
         let oldWindow = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
         let content = TabView(selection: .constant(tab.rawValue)) {
             ForEach(PrimaryTab.allCases) { item in
@@ -190,7 +206,7 @@ final class PageRenderingTests: XCTestCase {
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first { window = UIWindow(windowScene: scene) }
         else { window = UIWindow(frame: .zero) }
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = controller; window.makeKeyAndVisible()
         controller.view.frame = window.bounds; controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.12))
@@ -209,6 +225,8 @@ final class PageRenderingTests: XCTestCase {
             XCTAssertEqual(scroll.contentOffset.y, bottom, accuracy: 1, "Bottom must be reached: \(name)")
         }
         let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        XCTAssertEqual(image.size.width, size.width)
+        XCTAssertEqual(image.size.height, size.height)
         defer { window.isHidden = true; oldWindow?.makeKeyAndVisible() }
         let data = try XCTUnwrap(image.pngData()); XCTAssertGreaterThan(data.count, 1000)
         try data.write(to: root.appendingPathComponent(name + ".png"), options: .atomic)
