@@ -10,7 +10,7 @@ struct RestorePreviewPage: View {
     var body: some View {
         AppPage(title: "恢复预览") {
             SpaceCard {
-                CardTitle(title: "核对备份", sub: "v\(payload.version) · \(payload.exportedAt.formatted())")
+                CardTitle(title: "核对备份", sub: "v\(payload.version) · \(backupDateText)")
                 Text(plan.mode == "merge" ? "合并：同ID账户冲突拒绝" : "覆盖：保留已知安全边界")
             }
             if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes) {
@@ -57,5 +57,12 @@ struct RestorePreviewPage: View {
     }
     private func count(_ title: String, _ before: Int, _ after: Int) -> some View {
         HStack { Text(title); Spacer(); Text("\(before) → \(after)").monospacedDigit() }.frame(minHeight: 44)
+    }
+    private var backupDateText: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy年M月d日 HH:mm（北京时间）"
+        return formatter.string(from: payload.exportedAt)
     }
 }

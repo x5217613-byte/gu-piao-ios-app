@@ -163,6 +163,7 @@ struct PriceAlertCreationPage: View {
                 Picker("条件", selection: $condition) { Text("到价").tag("price"); Text("涨跌幅").tag("change") }.pickerStyle(.segmented)
                 Picker("方向", selection: $direction) { Text("达到／高于").tag("高于"); Text("达到／低于").tag("低于") }.pickerStyle(.segmented)
                 TextField(condition == "price" ? "阈值（\(stock.market.currencyName)）" : "当日涨跌幅阈值（%，跌幅填负数）", text: $target)
+                    .font(.title2.weight(.semibold)).monospacedDigit()
                     .textFieldStyle(.roundedBorder).keyboardType(condition == "price" ? .decimalPad : .numbersAndPunctuation).frame(minHeight: 48)
                 Text("重复设置").font(.headline)
                 Picker("重复", selection: $repeatMode) { Text("一次").tag("once"); Text("重复").tag("repeat") }.pickerStyle(.segmented)
