@@ -5,6 +5,8 @@ import UIKit
 
 struct AccountAdjustmentView: View {
     @EnvironmentObject var vm: AppViewModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var csvFocused: Bool
     let accountID: UUID
     @State private var path: [AccountAdjustmentStep] = []
     @State private var csv = ""
@@ -40,6 +42,7 @@ struct AccountAdjustmentView: View {
                 DisclosureGroup("手工填写或查看CSV") {
                     Text("每行代码,股数,每股成本；仅支持1MB内UTF-8。").font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $csv).frame(minHeight: 110).accessibilityLabel("持仓CSV文本").disabled(recognizing)
+                        .focused($csvFocused)
                         .onChange(of: csv) { _ in source = "csv"; rows = []; previewImages = [] }
                 }
                 Button("下一步：逐只核对") { if source == "csv" { parse() }; if !rows.isEmpty { path.append(.review) } }
@@ -50,6 +53,10 @@ struct AccountAdjustmentView: View {
             Text("仅记账持仓校准，不生成成交，不改本金，不猜测外部流入。旧独立持仓不会自动搬入。").font(.caption).foregroundStyle(.secondary)
         }
         .navigationTitle("导入来源")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) { Button("取消导入") { csvFocused = false; dismiss() } }
+            ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成输入") { csvFocused = false } }
+        }
         .navigationDestination(for: AccountAdjustmentStep.self) { step in
             switch step {
             case .review:
@@ -143,6 +150,7 @@ struct AccountAdjustmentReviewPage: View {
                 Picker("现金处理", selection: $cashChoice) {
                     Text("未选择").tag(""); Text("保留现有现金").tag("keep"); Text("填写新余额").tag("set")
                 }
+                .accessibilityIdentifier("adjustment-cash-choice")
                 if cashChoice == "set" { TextField("新现金余额", text: $cash).keyboardType(.decimalPad).textFieldStyle(.roundedBorder) }
                 Text("本金保持不变。买入日未知，不自动赋予T+1卖出资格；暂停边界保留。")
                     .font(.caption).foregroundStyle(.secondary)

@@ -28,6 +28,7 @@ targets:
         # 单元测试用 @testable import GuPiao 访问 internal 符号，Debug 须开 testability
         Debug:
           ENABLE_TESTABILITY: "YES"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG"
   GuPiaoTests:
     type: bundle.unit-test
     platform: iOS

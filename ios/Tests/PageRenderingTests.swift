@@ -169,6 +169,7 @@ final class PageRenderingTests: XCTestCase {
         try capture(name: "25-news-hub--large-type", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true)
         try capture(name: "25-news-hub--large-type-bottom", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true, scrollToBottom: true)
         try capture(name: "38-price-alert-edit--light", view: AnyView(PriceAlertCreationPage(stock: stock, editing: vm.priceAlerts[0])), tab: .more, vm: vm, root: root, dark: false, large: false)
+        try capture(name: "38-price-alert-edit--bottom", view: AnyView(PriceAlertCreationPage(stock: stock, editing: vm.priceAlerts[0])), tab: .more, vm: vm, root: root, dark: false, large: false, scrollToBottom: true)
         // Critical forms retain their real production scroll view at compact width
         // and accessibility text size. These are fixtures, not keyboard interaction tests.
         let compactSize = CGSize(width: 320, height: 568)
@@ -186,7 +187,7 @@ final class PageRenderingTests: XCTestCase {
         try capture(name: "39-price-alert-change-repeat--dark", view: changeForm, tab: .more, vm: vm, root: root,
                     dark: true, large: false)
         XCTAssertEqual(DenyFixtureNetwork.attempted, 0, "候选截图不得请求真实网络")
-        print("RENDER_EVIDENCE \(pages.count + 17 + bottomPageIDs.count) PNGs; test fixture only; no visual acceptance claimed")
+        print("RENDER_EVIDENCE \(pages.count + 18 + bottomPageIDs.count) PNGs; test fixture only; no visual acceptance claimed")
     }
     private func capture(name: String, view: AnyView, tab: PrimaryTab, vm: AppViewModel, root: URL, dark: Bool, large: Bool,
                          scrollToBottom: Bool = false, size: CGSize = CGSize(width: 390, height: 844)) throws {
@@ -218,6 +219,15 @@ final class PageRenderingTests: XCTestCase {
         window.rootViewController = controller; window.makeKeyAndVisible()
         controller.view.frame = window.bounds; controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+        func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap { descendants($0) } }
+        let tabBar = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UITabBar }.first, "Production navigation shell must retain a tab bar")
+        let tabFrame = tabBar.convert(tabBar.bounds, to: window)
+        XCTAssertGreaterThan(tabFrame.height, 0)
+        XCTAssertLessThanOrEqual(tabFrame.maxY, window.bounds.maxY + 1, "Tab bar must remain inside screenshot safe bounds: \(name)")
+        for bar in descendants(controller.view).compactMap({ $0 as? UINavigationBar }) where !bar.isHidden {
+            let frame = bar.convert(bar.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(frame.minY, -1, "Navigation must not escape top bounds: \(name)")
+        }
         if scrollToBottom {
             func scrollViews(_ view: UIView) -> [UIScrollView] {
                 (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews($0) }

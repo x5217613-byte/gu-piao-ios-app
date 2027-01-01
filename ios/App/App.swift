@@ -6,27 +6,45 @@ import UIKit
 struct GuPiaoApp: App {
     @StateObject private var vm: AppViewModel
     private let isolatedTestHost: Bool
+    private let uiTestHost: Bool
     init() {
         let env = ProcessInfo.processInfo.environment
-        let testing = env["GUPIAO_UI_TEST_MODE"] == "1" || env["GUPIAO_ISOLATED_TEST_HOST"] == "1" || env["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
+        #if DEBUG
+        let uiTesting = env["GUPIAO_UI_TEST_MODE"] == "1"
+        #else
+        let uiTesting = false
+        #endif
+        uiTestHost = uiTesting
+        let testing = uiTesting || env["GUPIAO_ISOLATED_TEST_HOST"] == "1" || env["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
         isolatedTestHost = testing
         if testing {
             let suite = UserDefaults(suiteName: "test.host.\(UUID().uuidString)")!
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-host-\(UUID().uuidString)/state.json")
             let model = AppViewModel(stateURL: url, defaults: suite, allowsNetwork: false)
-            if env["GUPIAO_UI_TEST_MODE"] == "1" {
+            #if DEBUG
+            if uiTesting {
+                UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
+                UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
+                UserDefaults.standard.set("blue", forKey: "appAccentGPT")
                 let stock = StockRef(code: "510300", name: "测试夹具ETF", market: .a)
                 _ = model.commitLedger { state in
                     state.watchlist = [stock]
                     state.priceAlerts = [PriceAlert(code: stock.code, name: stock.name, direction: "高于", targetPrice: 11)]
+                    if env["GUPIAO_UI_TEST_EMPTY_ACCOUNTS"] != "1" {
+                        let account = PaperAccount(name: "测试夹具账户", cash: 40000, principal: 100000)
+                        state.accounts = [account]
+                        state.safety = [account.id: AccountSafetyState(market: .a, currency: "CNY", migration: .confirmed, baselineAt: Date())]
+                    }
                 }
+                Store.save("backupBeforeImport", model.makeBackup(theme: AppTheme.light.rawValue))
             }
+            #endif
             _vm = StateObject(wrappedValue: model)
         } else { _vm = StateObject(wrappedValue: AppViewModel()) }
     }
     var body: some Scene {
         WindowGroup {
-            if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1" {
+            if uiTestHost {
                 VStack { Text("测试夹具 · 演示数据 · 不是真实行情"); ContentView().environmentObject(vm) }
             }
             else if isolatedTestHost { Color.clear.accessibilityIdentifier("isolated-test-host") }
@@ -338,7 +356,7 @@ final class AppViewModel: ObservableObject {
     /// Rule switches resume checks without resetting the trigger latch or completion.
     @discardableResult
     func editPriceAlert(_ original: PriceAlert, replacement: PriceAlert) -> Bool {
-        guard replacement.validRule, replacement.stockId == original.stockId else { return false }
+        guard replacement.validRule, replacement.stockId == original.stockId, original.ruleVersion < Int.max else { return false }
         return commitLedger { state in
             guard let i = state.priceAlerts.firstIndex(where: { $0.id == original.id }),
                   state.priceAlerts[i].ruleVersion == original.ruleVersion,
@@ -351,6 +369,7 @@ final class AppViewModel: ObservableObject {
             var next = replacement
             next.id = old.id; next.ruleVersion = old.ruleVersion + 1
             next.triggerCount = old.triggerCount; next.lastCheckedAt = nil
+            next.expiresAt = old.expiresAt
             // Editing cannot clear completion or manufacture a valid opposite quote.
             next.armed = false
             next.enabled = old.enabled && !(old.repeatMode == "once" && old.triggerCount > 0)
