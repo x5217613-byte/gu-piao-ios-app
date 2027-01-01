@@ -206,7 +206,7 @@ enum Backtester {
         return out
     }
 
-    private static func positionSignals(closes: [Double], strategy: Strategy) -> [Bool] {
+    static func positionSignals(closes: [Double], strategy: Strategy) -> [Bool] {
         switch strategy {
         case .macd:
             let fast = emaSeries(closes, 12), slow = emaSeries(closes, 26)

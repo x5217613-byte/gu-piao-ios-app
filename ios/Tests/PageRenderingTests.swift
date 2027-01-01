@@ -62,8 +62,13 @@ final class PageRenderingTests: XCTestCase {
         let backup = vm.makeBackup(theme: AppTheme.light.rawValue)
         let restorePlan = try vm.previewRestore(backup, mode: "replace")
         let closes = (0..<200).map { 10 + Double($0) * 0.01 + sin(Double($0) / 10) }
-        let backtest = try XCTUnwrap(Backtester.run(closes: closes, strategy: .dualMA))
-        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: RollingOutOfSample.dualMAWalkForward(closes: closes, trainDays: 70, testDays: 40), fetchedAt: now, benchmarkEquity: closes.map { $0 / closes[0] }, sourceNote: "测试夹具生成的确定性历史序列；不是真实证券历史")
+        let cashLines = closes.enumerated().map { i, close in
+            KLine(date: BacktestDate.text(BacktestDate.date("2023-01-01").addingTimeInterval(Double(i) * 86400)), close: close)
+        }
+        let cashParameters = CashBacktestParameters(startDate: cashLines.first!.date, endDate: cashLines.last!.date,
+            initialCash: 100000, feeRate: 0.001, slippageRate: 0.0002, lotSize: 100, lotConfirmation: "确定性演示夹具确认单位，不是生产规则认证")
+        let cashResult = try CashBacktester.run(lines: cashLines, parameters: cashParameters, strategy: .dualMA)
+        let cashWindows = try CashWalkForward.run(lines: cashLines, parameters: cashParameters)
         let pages: [(String, AnyView, PrimaryTab)] = [
             ("01-home", AnyView(HomeView(tab: .constant(0))), .home),
             ("04-watchlist-ocr", AnyView(WatchlistImportView(candidates: [ImportCandidate(code: "600001", name: "测试夹具已核对", reviewed: true), ImportCandidate(code: "002001", name: "测试夹具待核对")])), .watch),
@@ -79,8 +84,8 @@ final class PageRenderingTests: XCTestCase {
             ("11-stock-position-risk", AnyView(StockPositionRiskPage(context: stockContext)), .watch),
             ("12-board-lot", AnyView(BoardLotPage(context: StockPageContext(stock: StockRef(code: "00700", name: "测试夹具港股", market: .hk)))), .watch),
             ("13-backtest-config", AnyView(BacktestView()), .backtest),
-            ("14-backtest-results", AnyView(BacktestResultPage(snapshot: snapshot)), .backtest),
-            ("15-walk-forward", AnyView(BacktestRollingResultPage(snapshot: snapshot)), .backtest),
+            ("14-backtest-results", AnyView(CashBacktestReportPage(result: cashResult, windows: cashWindows, stock: stock, source: "测试夹具生成的确定性历史；非真实行情，不入生产账户")), .backtest),
+            ("15-walk-forward", AnyView(CashValidationPage(windows: cashWindows, strategy: .dualMA)), .backtest),
             ("16-accounts", AnyView(AccountListPage()), .paper), ("17-account-detail", AnyView(AccountDetailPage(context: context)), .paper),
             ("18-holdings", AnyView(AccountHoldingsPage(context: context)), .paper), ("19-ledger", AnyView(AccountLedgerPage(context: context)), .paper),
             ("20-trade-review", AnyView(AccountReviewPage(context: context, now: now)), .paper),
