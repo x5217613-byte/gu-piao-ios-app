@@ -132,10 +132,10 @@ enum DataFreshness {
     /// 市场状态大白话（A/H分开，北京时间工作日近似，节假日无法离线判断）
     static func marketStatusText(market: StockMarket, now: Date = Date()) -> String {
         switch QuoteValidation.phase(now: now, market: market) {
-        case .trading: return "\(market.displayName)开市"
-        case .lunch: return "\(market.displayName)午休"
-        case .edge: return "\(market.displayName)临近开/收市"
-        case .closed: return "\(market.displayName)休市"
+        case .trading: return "\(market.displayName)常规交易时段"
+        case .lunch: return "\(market.displayName)常规午休时段"
+        case .edge: return "\(market.displayName)常规开/收市附近"
+        case .closed: return "\(market.displayName)常规非交易时段"
         }
     }
     static func dateText(now: Date = Date()) -> String {
@@ -1028,6 +1028,7 @@ struct ChangePill: View {
         let t = AppTheme.current(raw)
         Text(pctText(pct))
             .font(.system(size: 15, weight: .semibold).monospacedDigit())
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(t.changeColor(pct))
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(t.changeColor(pct).opacity(0.12))
@@ -1119,6 +1120,7 @@ struct HomeView: View {
                     }
                     Text(vm.refreshingQuotes && vm.quotes.isEmpty ? "正在获取行情时间…" : "来源时间 \(DataFreshness.timeText(vm.quoteTime)) · 最近抓取 \(DataFreshness.timeText(vm.updatedAt))")
                         .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
+                    Text("仅按工作日时段近似；节假日安排尚未核对。").font(.caption).foregroundStyle(t.dim)
                 }
                 .padding(.top, 4)
 
