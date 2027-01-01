@@ -133,14 +133,16 @@ struct IntlView: View {
 
 struct CalendarView: View {
     @EnvironmentObject var vm: AppViewModel
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selected: String?
     var body: some View {
         AppPage(title: "重要日历") {
             SpaceCard {
                 Text("入口直达").font(.title3.weight(.semibold))
-                ViewThatFits(in: .horizontal) {
-                    HStack { calendarEntry("财报披露", icon: "doc.text", kind: "财报"); calendarEntry("权益分派", icon: "cylinder", kind: "分红"); calendarEntry("市场休市", icon: "calendar", kind: "休市") }
-                    VStack { calendarEntry("财报披露", icon: "doc.text", kind: "财报"); calendarEntry("权益分派", icon: "cylinder", kind: "分红"); calendarEntry("市场休市", icon: "calendar", kind: "休市") }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 3), spacing: 8) {
+                    calendarEntry("财报披露", icon: "doc.text", kind: "财报")
+                    calendarEntry("权益分派", icon: "cylinder", kind: "分红")
+                    calendarEntry("市场休市", icon: "calendar", kind: "休市")
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -188,7 +190,13 @@ struct CalendarView: View {
                     SpaceCard { Text(item.title).font(.headline); Text("事件日期：\(item.date)"); Text(item.announcementDate.map { "公告日期：\($0)" } ?? "公告日期：未知，不能用事件日期代替") }
                 }
             }
-        } label: { Label(title, systemImage: icon).frame(minHeight: 64).padding(6).background(.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10)) }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon).font(.title3)
+                Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, minHeight: 64, alignment: .leading).padding(10)
+                .background(.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityIdentifier("calendar-entry-" + kind)
     }
     private var weekDates: [String] {
         var calendar = Calendar(identifier: .gregorian)

@@ -13,7 +13,14 @@ final class EvidenceInteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["已结束演示规则"].exists)
         let completed = app.switches["启用已结束演示规则提醒"]; reveal(completed, app); XCTAssertFalse(completed.isEnabled)
         let expired = app.switches["启用已到期演示规则提醒"]; reveal(expired, app); XCTAssertFalse(expired.isEnabled)
+        XCTAssertTrue(app.staticTexts["一次提醒已完成，不能再次开启；如需下一次提醒，请新建规则。"].exists)
+        XCTAssertTrue(app.staticTexts["规则已到期，不能再次开启；如仍需提醒，请新建规则。"].exists)
+        XCTAssertFalse(app.staticTexts["开启后才检查行情"].exists)
         capture(app, "38-price-alerts--ui-completed-expired-disabled")
+        let next = app.buttons["新建下一条提醒"].firstMatch; reveal(next, app); next.tap()
+        XCTAssertTrue(app.navigationBars["创建价格提醒"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertFalse(completed.isEnabled); XCTAssertFalse(expired.isEnabled)
     }
     func test16CreateDuplicateCurrencyAndDeleteCancelConfirmation() {
         let app = launch(); app.tabBars.buttons["模拟"].tap()
@@ -72,6 +79,7 @@ final class EvidenceInteractionTests: XCTestCase {
             } else { XCTAssertEqual(node.label, parent.label) }
         }
         XCTAssertGreaterThan(app.switches.count, 0)
+        capture(app, "38-price-alerts--ui-pause-resumed-restarted-unique")
         reveal(remove, app); remove.tap(); app.alerts.buttons["确认删除提醒"].tap()
         XCTAssertTrue(app.staticTexts["还没有价格提醒"].waitForExistence(timeout: 5))
         capture(app, "38-price-alerts--ui-deleted-confirmed")
@@ -213,6 +221,15 @@ final class EvidenceInteractionTests: XCTestCase {
         let app = launch()
         app.tabBars.buttons["更多"].tap(); containing("消息面", app).tap()
         let calendar = app.buttons["news-calendar"]; reveal(calendar, app); calendar.tap()
+        let entries = ["财报", "分红", "休市"].map { app.buttons["calendar-entry-" + $0] }
+        for entry in entries {
+            XCTAssertTrue(entry.isHittable)
+            XCTAssertGreaterThanOrEqual(entry.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(entry.frame.height, 44)
+            XCTAssertEqual(entry.frame.minY, entries[0].frame.minY, accuracy: 1)
+        }
+        XCTAssertLessThan(entries[0].frame.maxX, entries[1].frame.minX)
+        XCTAssertLessThan(entries[1].frame.maxX, entries[2].frame.minX)
         capture(app, "30-calendar--ui-direct-entries")
         for title in ["财报披露", "权益分派", "市场休市"] {
             let entry = app.buttons[title]; reveal(entry, app); entry.tap()
@@ -222,12 +239,32 @@ final class EvidenceInteractionTests: XCTestCase {
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
     }
+    func test30LargeCalendarEntriesFillWidthAndRemainReachable() {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"]
+        app.launch(); app.tabBars.buttons["更多"].tap(); containing("消息面", app).tap()
+        let calendar = app.buttons["news-calendar"]; reveal(calendar, app); calendar.tap()
+        for kind in ["财报", "分红", "休市"] {
+            let entry = app.buttons["calendar-entry-" + kind]; reveal(entry, app)
+            XCTAssertGreaterThanOrEqual(entry.frame.height, 44)
+            XCTAssertGreaterThan(entry.frame.width, app.frame.width * 0.7)
+            capture(app, "30-calendar--ui-large-" + kind)
+        }
+    }
     func test43EmptyWatchlistStarAndActualAddEntry() {
         let app = XCUIApplication()
         app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
         app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
         app.launchEnvironment["GUPIAO_UI_TEST_EMPTY_WATCH"] = "1"
         app.launch(); app.tabBars.buttons["自选"].tap()
+        XCTAssertFalse(app.buttons["搜索名称或代码"].exists)
+        XCTAssertFalse(app.buttons["添加自选"].exists)
+        XCTAssertFalse(app.buttons["添加顺序"].exists)
+        XCTAssertFalse(app.buttons["刷新行情"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "添加第一只自选").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "截图导入").count, 1)
         let add = app.buttons["添加第一只自选"]; reveal(add, app)
         capture(app, "43-empty--ui-star-add-entry")
         add.tap()

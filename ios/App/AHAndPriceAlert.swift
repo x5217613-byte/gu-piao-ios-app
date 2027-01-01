@@ -302,6 +302,16 @@ struct PriceAlertsCard: View {
         if alert.triggerCount > 0 && !alert.armed { return "已触发" }
         return alert.enabled ? "生效" : "暂停"
     }
+    private func explanation(_ alert: PriceAlert) -> String {
+        if alert.repeatMode == "once" && alert.triggerCount > 0 {
+            return "一次提醒已完成，不能再次开启；如需下一次提醒，请新建规则。"
+        }
+        if alert.expiresAt.map({ $0 <= Date() }) == true {
+            return "规则已到期，不能再次开启；如仍需提醒，请新建规则。"
+        }
+        if !alert.enabled { return "规则由用户暂停；恢复后仅在有效行情通过检查时运行，不补发暂停期间提醒。" }
+        return alert.stateNote ?? (alert.armed ? "等待有效行情检查" : "已触发，等待有效数据回到阈值另一侧")
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("提醒状态筛选", selection: $filter) { ForEach(["全部", "生效", "暂停", "已触发", "已结束"], id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu).accessibilityIdentifier("alert-state-filter")
@@ -319,9 +329,14 @@ struct PriceAlertsCard: View {
                             _ = vm.setPriceAlertEnabled(alert.id, enabled: on)
                         })).labelsHidden().disabled((alert.repeatMode == "once" && alert.triggerCount > 0) || alert.expiresAt.map { $0 <= Date() } == true)
                     }
-                    Text(alert.repeatMode == "once" && alert.triggerCount > 0 ? "一次提醒已完成" : alert.enabled ? "规则已开启" : "规则已关闭").font(.subheadline.weight(.semibold))
-                    Text(alert.stateNote ?? (alert.enabled ? (alert.armed ? "等待有效行情检查" : "已触发，等待有效数据回到阈值另一侧") : "开启后才检查行情"))
+                    Text(alert.repeatMode == "once" && alert.triggerCount > 0 ? "一次提醒已完成" : alert.expiresAt.map({ $0 <= Date() }) == true ? "规则已到期" : alert.enabled ? "规则已开启" : "规则已暂停").font(.subheadline.weight(.semibold))
+                    Text(explanation(alert))
                         .font(.caption).foregroundStyle(.secondary)
+                    if status(alert) == "已结束" {
+                        NavigationLink("新建下一条提醒") {
+                            PriceAlertCreationPage(stock: StockRef(code: alert.code, name: alert.name, market: alert.market))
+                        }.frame(minHeight: 44)
+                    }
                     Text("\(alert.repeatMode == "once" ? "一次" : "重复") · 最近检查 \(DataFreshness.timeText(alert.lastCheckedAt))").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         NavigationLink("编辑") { PriceAlertCreationPage(stock: StockRef(code: alert.code, name: alert.name, market: alert.market), editing: alert) }

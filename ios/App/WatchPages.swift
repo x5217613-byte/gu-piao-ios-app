@@ -22,6 +22,7 @@ struct WatchlistLandingPage: View {
         NavigationStack {
             AppPage(title: "自选") {
                 BlueChoice(options: [("A股", StockMarket.a), ("港股", StockMarket.hk)], selection: $market)
+                if !stocks.isEmpty {
                 NavigationLink { SearchWatchPage(initialMarket: market) } label: {
                     SpaceCard {
                         HStack(spacing: 10) {
@@ -47,6 +48,7 @@ struct WatchlistLandingPage: View {
                     } label: { Label(sortByName ? "名称排序" : "添加顺序", systemImage: "arrow.up.arrow.down").font(.subheadline) }
                     .frame(minHeight: 44)
                 }
+                }
                 if stocks.isEmpty {
                     VStack(spacing: 24) {
                         ZStack {
@@ -57,6 +59,9 @@ struct WatchlistLandingPage: View {
                         Text("还没有\(market.displayName)自选股票").font(.title2.weight(.semibold)).multilineTextAlignment(.center)
                         Text("添加后可查看行情与公告；先核对市场和代码，不填入示例股。").foregroundStyle(.secondary).multilineTextAlignment(.center)
                         NavigationLink("添加第一只自选") { SearchWatchPage(initialMarket: market) }.buttonStyle(PrimaryPageButtonStyle())
+                        Button { showImport = true } label: {
+                            Label("截图导入", systemImage: "viewfinder").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity).padding(.vertical, 48)
                 }
                 if !stocks.isEmpty {
@@ -74,8 +79,10 @@ struct WatchlistLandingPage: View {
                         }
                     }
                 }
-                Button("刷新行情") { Task { await vm.refresh() } }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
-                if let error = vm.errorText { DataStateView(state: .failed, title: "本次刷新失败", detail: error) }
+                if !stocks.isEmpty {
+                    Button("刷新行情") { Task { await vm.refresh() } }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
+                    if let error = vm.errorText { DataStateView(state: .failed, title: "本次刷新失败", detail: error) }
+                }
             }.sheet(isPresented: $showImport) { WatchlistImportView().environmentObject(vm) }
         }
     }

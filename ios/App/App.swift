@@ -1426,6 +1426,8 @@ struct HomeView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(t.backgroundTop, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .refreshable { await vm.refresh() }
             .task {
                 guard vm.allowsNetwork else { return }
