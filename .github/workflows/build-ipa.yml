@@ -11,7 +11,7 @@ jobs:
     # Isolated branch manual validation only: avoid arm64 capacity failure; release/push runner unchanged.
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/account-safety-foundation' && 'macos-15-intel' || 'macos-latest' }}
     # Only this isolated manual candidate needs time for the full render and UI suites.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/account-safety-foundation' && 45 || 30 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/account-safety-foundation' && 75 || 30 }}
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen

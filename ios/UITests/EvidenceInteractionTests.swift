@@ -57,7 +57,20 @@ final class EvidenceInteractionTests: XCTestCase {
         let stored = app.staticTexts["test-alert-state"].label.split(separator: ";")
         XCTAssertEqual(stored.count, 1, "Exactly one persisted rule after restart")
         XCTAssertEqual(Set(stored.map { $0.split(separator: "|")[0] }).count, 1)
-        XCTAssertTrue(app.switches.allElementsBoundByIndex.allSatisfy { $0.label == "启用测试夹具ETF提醒" && $0.value as? String == "1" })
+        let parents = app.switches.matching(NSPredicate(format: "label == %@", "启用测试夹具ETF提醒"))
+        XCTAssertEqual(parents.count, 1)
+        let parent = parents.firstMatch
+        XCTAssertTrue(parent.isHittable)
+        for node in app.switches.allElementsBoundByIndex {
+            XCTAssertEqual(node.value as? String, "1")
+            XCTAssertEqual(node.frame.minX, parent.frame.minX, accuracy: 0.5)
+            XCTAssertEqual(node.frame.minY, parent.frame.minY, accuracy: 0.5)
+            XCTAssertEqual(node.frame.height, parent.frame.height, accuracy: 0.5)
+            XCTAssertLessThanOrEqual(abs(node.frame.width - parent.frame.width), 2.5)
+            if node.label.isEmpty {
+                XCTAssertTrue(parent.descendants(matching: .switch).allElementsBoundByIndex.contains { $0.frame == node.frame })
+            } else { XCTAssertEqual(node.label, parent.label) }
+        }
         XCTAssertGreaterThan(app.switches.count, 0)
         reveal(remove, app); remove.tap(); app.alerts.buttons["确认删除提醒"].tap()
         XCTAssertTrue(app.staticTexts["还没有价格提醒"].waitForExistence(timeout: 5))
@@ -259,7 +272,8 @@ final class EvidenceInteractionTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
     }
     func test36RiskDetailsAndScenarioBasisUseProductionNavigation() {
-        let app = launch(), hash = app.staticTexts["test-disk-hash"].label
+        // The share fixture deliberately lacks a valid holding quote. Cash-only valuation is complete.
+        let app = launch(research: true), hash = app.staticTexts["test-disk-hash"].label
         openAccount(app, page: "查看报告")
         let details = app.buttons["查看持仓明细"]; reveal(details, app); details.tap()
         XCTAssertTrue(app.navigationBars["同币持仓明细"].waitForExistence(timeout: 5))
