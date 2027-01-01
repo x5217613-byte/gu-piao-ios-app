@@ -140,7 +140,12 @@ final class PageRenderingTests: XCTestCase {
         try capture(name: "47-conflict--light", view: AnyView(StockDetailView(stock: stock)), tab: .watch, vm: vm, root: root, dark: false, large: false)
         vm.quotes = originalQuotes
         let pageNames = pages.map { $0.0 } + ["43-empty", "44-loading", "45-failed-stale", "46-expired", "47-conflict"]
-        XCTAssertEqual(Set(pageNames).count, 47, "47个编号都必须有实际PNG，缺页不得冒充覆盖")
+        let pageIDs = Set(pageNames.map { String($0.prefix(2)) })
+        XCTAssertEqual(pageIDs, Set((1...47).map { String(format: "%02d", $0) }), "47个编号都必须有实际PNG，缺页不得冒充覆盖")
+        XCTAssertEqual(Set(pageNames).count, pageNames.count, "同页不同夹具必须使用独立文件名")
+        for name in pageNames {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(name + "--light.png").path))
+        }
         let manifest = pageNames.sorted().map { $0 + "--light.png" }.joined(separator: "\n")
         try manifest.write(to: root.appendingPathComponent("MANIFEST.txt"), atomically: true, encoding: .utf8)
         UserDefaults.standard.set(AppTheme.obsidian.rawValue, forKey: "appThemeGPT")
