@@ -154,6 +154,9 @@ extension AppViewModel {
 
     @discardableResult
     func confirmRestore(_ plan: LedgerRestorePlan) -> Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1" { testLastRestorePlan = plan }
+        #endif
         guard let ledger else { return false }
         if ledger.state.processedRequestIDs.contains(plan.requestID) { return true }
         guard ledger.state.revision == plan.baseRevision,

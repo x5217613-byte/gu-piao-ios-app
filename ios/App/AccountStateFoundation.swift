@@ -108,6 +108,15 @@ final class LedgerSession {
     private let url: URL
     private let writer: (Data, URL) throws -> Void
     private(set) var state: AccountStatePackage
+    #if DEBUG
+    var testRejectNextWrite = false
+    var testDiskBytes: Data? { try? Data(contentsOf: url) }
+    func testCommitFromAnotherSession() throws {
+        guard url.deletingLastPathComponent().lastPathComponent.hasPrefix("test-host-") else { throw StateError.invalid }
+        let other = try LedgerSession(url: url, defaults: UserDefaults(suiteName: "test.external.\(UUID())")!, initialAccounts: [])
+        try other.commit(expected: other.state.revision, requestID: UUID().uuidString) { $0.audit.append("测试夹具：独立会话修改") }
+    }
+    #endif
 
     init(url: URL, defaults: UserDefaults, initialAccounts: [PaperAccount],
          writer: @escaping (Data, URL) throws -> Void = { data, url in try data.write(to: url, options: .atomic) }) throws {
@@ -160,6 +169,12 @@ final class LedgerSession {
         next.revision = state.revision + 1
         next.processedRequestIDs.insert(requestID)
         try next.validate()
+        #if DEBUG
+        if testRejectNextWrite && url.deletingLastPathComponent().lastPathComponent.hasPrefix("test-host-") {
+            testRejectNextWrite = false
+            throw CocoaError(.fileWriteUnknown)
+        }
+        #endif
         try writer(JSONEncoder().encode(next), url)
         state = next
     }

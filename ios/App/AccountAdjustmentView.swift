@@ -178,6 +178,11 @@ struct AccountAdjustmentConfirmPage: View {
     let cancel: () -> Void
     var body: some View {
         AppPage(title: "持仓导入 · 确认写入") {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1", ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] == "1" {
+                LedgerUITestControls(prefix: "confirm")
+            }
+            #endif
             ImportStepHeading(step: 3, title: "核对后写入目标账户")
             if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes),
                let account = next.accounts.first(where: { $0.id == accountID }) {

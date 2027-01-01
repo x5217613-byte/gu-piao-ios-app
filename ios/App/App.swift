@@ -78,6 +78,11 @@ struct GuPiaoApp: App {
                         .font(.caption2).accessibilityIdentifier("test-ledger-revision")
                     Text(vm.priceAlerts.map { "\($0.id.uuidString)|v\($0.ruleVersion)|\($0.targetPrice)|triggers=\($0.triggerCount)" }.joined(separator: ";"))
                         .font(.caption2).accessibilityIdentifier("test-alert-state")
+                    #if DEBUG
+                    if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] == "1" {
+                        LedgerUITestControls().environmentObject(vm)
+                    }
+                    #endif
                     ContentView().environmentObject(vm)
                 }
             }
@@ -270,6 +275,9 @@ final class AppViewModel: ObservableObject {
     let allowsNetwork: Bool
     @Published var accountSafety: [UUID: AccountSafetyState] = [:]
     @Published var ledgerError: String? = nil
+    #if DEBUG
+    var testLastRestorePlan: LedgerRestorePlan?
+    #endif
 
     init(stateURL: URL? = nil, defaults: UserDefaults = .standard, allowsNetwork: Bool = true) {
         self.allowsNetwork = allowsNetwork

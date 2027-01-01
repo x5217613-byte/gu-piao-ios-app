@@ -17,6 +17,11 @@ struct RestorePreviewPage: View {
     private var activePlan: LedgerRestorePlan { replacementPlan ?? plan }
     var body: some View {
         AppPage(title: "恢复预览") {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1", ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] == "1" {
+                LedgerUITestControls(prefix: "confirm")
+            }
+            #endif
             SpaceCard {
                 CardTitle(title: "核对备份", sub: "v\(payload.version) · \(backupDateText)")
                 Picker("恢复方式", selection: Binding(get: { selectedMode }, set: { mode in
