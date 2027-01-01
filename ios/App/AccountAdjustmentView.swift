@@ -14,9 +14,6 @@ struct AccountAdjustmentView: View {
     @State private var cashChoice = ""
     @State private var cash = ""
     @State private var plan: LedgerRestorePlan?
-    @State private var confirmationPlan: LedgerRestorePlan?
-    @State private var confirmationRows: [HoldingAdjustmentRow] = []
-    @State private var confirmationCashChoice = ""
     @State private var message = ""
     @State private var showFile = false
     @State private var source = "csv"
@@ -68,8 +65,6 @@ struct AccountAdjustmentView: View {
                         guard HoldingImportParser.canPreview(rows, market: vm.accountSafety[accountID]?.market, cashChoice: cashChoice, cash: cash) else { throw StateError.invalid }
                         plan = try vm.previewAdjustment(accountID: accountID, rows: rows,
                             cashChoice: cashChoice, newCash: Double(cash))
-                        confirmationPlan = plan
-                        confirmationRows = rows; confirmationCashChoice = cashChoice
                         if let plan { path.append(.confirm(ImportConfirmationSnapshot(plan: plan, rows: rows, cashChoice: cashChoice))) }
                     } catch { plan = nil; message = "未生成计划：核对币种、数值、现金选择及重复行" }
                 } message: { message }
@@ -78,9 +73,9 @@ struct AccountAdjustmentView: View {
                     AccountAdjustmentConfirmPage(accountID: accountID, rows: snapshot.rows, cashChoice: snapshot.cashChoice, plan: plan) {
                         if vm.confirmRestore(plan) {
                             message = "校准已保存，不生成成交"
-                            self.plan = nil; confirmationPlan = nil; rows = []; csv = ""; previewImages = []; source = "csv"; path.removeAll()
+                            self.plan = nil; rows = []; csv = ""; previewImages = []; source = "csv"; path.removeAll()
                         } else { message = vm.ledgerError ?? "保存结果未确认；保留同一计划，可重试" }
-                    } cancel: { self.plan = nil; confirmationPlan = nil; path.removeLast() }
+                    } cancel: { self.plan = nil; path.removeLast() }
                     if !message.isEmpty { Text(message).font(.subheadline).foregroundStyle(.secondary) }
             }
         }
