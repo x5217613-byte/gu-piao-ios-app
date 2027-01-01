@@ -270,7 +270,9 @@ struct PriceAlertsCard: View {
                             }
                         })).labelsHidden().disabled(alert.repeatMode == "once" && alert.triggerCount > 0)
                     }
-                    Text(alert.stateNote ?? (alert.enabled ? (alert.armed ? "生效中" : "已触发，等待有效数据回到阈值另一侧") : "已暂停")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(alert.repeatMode == "once" && alert.triggerCount > 0 ? "一次提醒已完成" : alert.enabled ? "规则已开启" : "规则已关闭").font(.subheadline.weight(.semibold))
+                    Text(alert.stateNote ?? (alert.enabled ? (alert.armed ? "等待有效行情检查" : "已触发，等待有效数据回到阈值另一侧") : "开启后才检查行情"))
+                        .font(.caption).foregroundStyle(.secondary)
                     Text("\(alert.repeatMode == "once" ? "一次" : "重复") · 最近检查 \(DataFreshness.timeText(alert.lastCheckedAt))").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         NavigationLink("新建同标的规则") { PriceAlertCreationPage(stock: StockRef(code: alert.code, name: alert.name, market: alert.market)) }

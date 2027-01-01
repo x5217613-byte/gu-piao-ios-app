@@ -59,7 +59,7 @@ struct RemindersView: View {
                 NavigationLink { GlobalPriceAlertsPage() } label: { CompactMenuRow(icon: "bell.badge", title: "价格提醒规则", subtitle: "查看、暂停和创建") }.buttonStyle(.plain)
             } else {
                 let pending = vm.reminders.filter { !$0.read }
-                if pending.isEmpty { DataStateView(state: .empty, title: "没有待处理提醒", detail: "不补入示例通知；可在规则管理中核对配置。") }
+                if pending.isEmpty { DataStateView(state: .empty, title: "没有待处理提醒", detail: "前往规则管理创建价格提醒，或核对已有规则的检查状态。") }
                 ForEach(pending) { reminder in
                     SpaceCard {
                         Label(category(reminder.text), systemImage: icon(reminder.text)).font(.headline)

@@ -74,6 +74,9 @@ struct GlobalPriceAlertsPage: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
         AppPage(title: "价格提醒") {
+            NavigationLink { SearchWatchPage() } label: {
+                Label("新建提醒：搜索并选择标的", systemImage: "plus.circle")
+            }.buttonStyle(PrimaryPageButtonStyle())
             PriceAlertsCard(stock: nil)
             SpaceCard {
                 Text("创建提醒：选择标的").font(.headline)
