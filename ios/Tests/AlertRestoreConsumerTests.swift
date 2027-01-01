@@ -3,6 +3,29 @@ import XCTest
 
 @MainActor
 final class AlertRestoreConsumerTests: XCTestCase {
+    func testConsumerRechecksCurrentTimeAndNeverRearmsFromInvalidQuotes() throws {
+        let now = Date(timeIntervalSince1970: 1798682400)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("alert-invalid-\(UUID())")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "test.alert-invalid.\(UUID())"))
+        let vm = AppViewModel(stateURL: directory.appendingPathComponent("state.json"), defaults: defaults, allowsNetwork: false)
+        let alert = PriceAlert(code: "510300", name: "fixture", direction: "高于", targetPrice: 100,
+                               armed: false, triggerCount: 1, repeatMode: "repeat")
+        XCTAssertTrue(vm.commitLedger { $0.priceAlerts = [alert] })
+        var quote = Quote(code: "510300", name: "fixture", price: 90, changePct: -10,
+                          prevClose: 100, volume: 1000, quoteTime: now, fetchedAt: now, source: "fixture", crossNote: "fixture")
+        quote.open = 90; quote.high = 90; quote.low = 90
+        vm.quotes[alert.stockId] = quote
+        vm.evaluatePriceAlerts(now: now.addingTimeInterval(901))
+        XCTAssertFalse(vm.priceAlerts[0].armed, "Consumer must recheck freshness against evaluation now")
+        quote.trusted = false; vm.quotes[alert.stockId] = quote
+        vm.evaluatePriceAlerts(now: now)
+        XCTAssertFalse(vm.priceAlerts[0].armed)
+        quote.trusted = true; quote.quoteTime = nil; vm.quotes[alert.stockId] = quote
+        vm.evaluatePriceAlerts(now: now)
+        XCTAssertFalse(vm.priceAlerts[0].armed)
+        XCTAssertEqual(vm.priceAlerts[0].triggerCount, 1)
+        XCTAssertTrue(vm.reminders.isEmpty)
+    }
     func testLegacyRestoreMergeReplaceAndRestartNeverRepeatCompletedNotification() throws {
         let now = Date(timeIntervalSince1970: 1798682400)
         for mode in ["merge", "replace"] {
