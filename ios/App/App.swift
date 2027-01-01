@@ -51,6 +51,10 @@ struct GuPiaoApp: App {
                     do {
                         var account = PaperAccount(name: "测试夹具账户", cash: 40000, principal: 100000)
                         if UIEvidenceFixtures.shares { UIEvidenceFixtures.seedTrade(&account) }
+                        if UIEvidenceFixtures.enabled("GUPIAO_UI_TEST_RISK_HOLDING") {
+                            account.cash = 40000
+                            account.positions = [Position(code: stock.code, name: "演示风险ETF", shares: 6000, cost: 9)]
+                        }
                         state.accounts = [account]
                         state.safety = [account.id: AccountSafetyState(market: .a, currency: "CNY", migration: .confirmed, baselineAt: Date())]
                     }
@@ -59,6 +63,22 @@ struct GuPiaoApp: App {
                 }
                 if UIEvidenceFixtures.research {
                     for item in [UIEvidenceFixtures.aStock, UIEvidenceFixtures.hStock] { model.quotes[item.id] = UIEvidenceFixtures.quote(item) }
+                }
+                if UIEvidenceFixtures.enabled("GUPIAO_UI_TEST_RISK_HOLDING") {
+                    // One captured host observation time drives both source timestamps and validation.
+                    let observedAt = Date()
+                    var first = UIEvidenceFixtures.quote(stock)
+                    first.name = "演示风险ETF（非真实行情）"
+                    first.quoteTime = observedAt; first.fetchedAt = observedAt
+                    first.source = "演示来源一（非联网）"
+                    var second = first
+                    second.source = "演示来源二（非联网）"
+                    var merged = QuoteValidation.merge(stock: stock, tencent: first, sina: second,
+                        eastmoneyDiagnostic: nil, now: observedAt)
+                    precondition(QuoteValidation.currentPrice(merged, now: observedAt) == 10)
+                    // This host exercises valuation only, never signal/trading consumers.
+                    merged?.trusted = false
+                    model.quotes[stock.id] = merged
                 }
                 if let state = env["GUPIAO_UI_TEST_QUOTE_STATE"] {
                     if state == "loading" { model.refreshingQuotes = true }

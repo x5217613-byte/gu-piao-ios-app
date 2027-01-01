@@ -100,12 +100,13 @@ final class EvidenceInteractionTests: XCTestCase {
         capture(app, "12-board-lot--ui-revoked-restarted")
     }
     override func setUp() { super.setUp(); continueAfterFailure = false }
-    private func launch(research: Bool = false) -> XCUIApplication {
+    private func launch(research: Bool = false, riskHolding: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
         app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
         app.launchEnvironment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] = "1"
         app.launchEnvironment[research ? "GUPIAO_UI_TEST_RESEARCH_FIXTURE" : "GUPIAO_UI_TEST_SHARE_FIXTURE"] = "1"
+        if riskHolding { app.launchEnvironment["GUPIAO_UI_TEST_RISK_HOLDING"] = "1" }
         app.launch(); return app
     }
     private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
@@ -284,6 +285,43 @@ final class EvidenceInteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "不合并CNY与HKD")).firstMatch.exists)
         capture(app, "36-portfolio-risk--ui-scenario-basis")
         XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+    }
+    func test36NonzeroHoldingValuationAndMissingQuoteGuard() {
+        let app = launch(riskHolding: true)
+        let hash = app.staticTexts["test-disk-hash"].label
+        openAccount(app, page: "查看报告")
+        func text(_ value: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+        }
+        XCTAssertTrue(text("60.0%").exists)
+        XCTAssertTrue(text("100,000").exists)
+        reveal(text("40.0%"), app)
+        XCTAssertTrue(text("40,000").exists)
+        reveal(text("3,000"), app); XCTAssertTrue(text("3,000").exists)
+        reveal(text("6,000"), app); XCTAssertTrue(text("6,000").exists)
+        capture(app, "36-risk--ui-nonzero-cash-and-losses")
+        let details = app.buttons["查看持仓明细"]; reveal(details, app); details.tap()
+        XCTAssertTrue(app.navigationBars["同币持仓明细"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text("6000股").exists)
+        capture(app, "36-risk--ui-nonzero-holding-details")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let basis = app.buttons["查看情景依据"]; reveal(basis, app); basis.tap()
+        XCTAssertTrue(app.navigationBars["情景依据"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text("3,000").exists); XCTAssertTrue(text("6,000").exists)
+        capture(app, "36-risk--ui-nonzero-scenario-basis")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        app.terminate()
+
+        let missing = launch()
+        let missingHash = missing.staticTexts["test-disk-hash"].label
+        openAccount(missing, page: "查看报告")
+        XCTAssertTrue(missing.staticTexts["总资产待完整有效估值"].exists)
+        XCTAssertTrue(missing.staticTexts["不拿成本或旧报价补缺价，不计算精确集中度。"].exists)
+        XCTAssertFalse(missing.buttons["查看持仓明细"].exists)
+        XCTAssertFalse(missing.buttons["查看情景依据"].exists)
+        capture(missing, "36-risk--ui-missing-quote-blocked")
+        XCTAssertEqual(missing.staticTexts["test-disk-hash"].label, missingHash)
     }
     func test06And07And26OriginalAnnouncementAndBodyParseFailure() {
         let app = launch(research: true), hash = app.staticTexts["test-disk-hash"].label
