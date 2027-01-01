@@ -32,6 +32,15 @@ final class ResearchEvidenceTests: XCTestCase {
         XCTAssertNil(build(history: ResearchHistoryEvidence(stockID: stock.id, lines: lines, source: "", fetchedAt: now)).volatility)
         XCTAssertNil(build(history: ResearchHistoryEvidence(stockID: stock.id, lines: lines, source: "测试日线", fetchedAt: nil)).volatility)
         XCTAssertNil(build(history: ResearchHistoryEvidence(stockID: stock.id, lines: lines + [KLine(date: "2027-01-01", close: 100)], source: "测试日线", fetchedAt: now)).volatility)
+        let assessment = TrendAssessment(bias: "中性", basis: "测试原统计", sampleCount: 5, invalidation: "缺数据失效", asOf: "2023-03-21")
+        func report(_ id: String, source: String, fetched: Date) -> ResearchEvidence {
+            let trend = ResearchTrendEvidence(stockID: id, result: assessment, observations: 80, source: source, fetchedAt: fetched)
+            return ResearchEvidence.make(stock: stock, quote: quote(), history: nil, trend: trend, cash: nil, now: now)
+        }
+        XCTAssertEqual(report(stock.id, source: "测试日线", fetched: now).trendText, assessment.summaryText)
+        XCTAssertNil(report("HK:510300", source: "测试日线", fetched: now).trendText)
+        XCTAssertNil(report(stock.id, source: "   ", fetched: now).trendText)
+        XCTAssertNil(report(stock.id, source: "测试日线", fetched: now.addingTimeInterval(1)).trendText)
     }
     func testCashNumbersAndParametersAreOriginalEngineResultWithoutCrossCurrencyMerge() throws {
         let parameters = CashBacktestParameters(startDate: "2023-01-01", endDate: "2023-03-21", initialCash: 1000,
@@ -54,5 +63,21 @@ final class ResearchEvidenceTests: XCTestCase {
         let separated = build(quote: conflict, cash: snapshot("CNY"))
         XCTAssertNil(separated.price)
         XCTAssertEqual(separated.cash?.result.finalEquity, result.finalEquity)
+        var wider = parameters; wider.endDate = try XCTUnwrap(CashBacktestDemo.validationLines.last).date
+        let parent = try CashBacktester.run(lines: CashBacktestDemo.validationLines, parameters: wider, strategy: .dualMA)
+        let windows = try CashWalkForward.run(lines: CashBacktestDemo.validationLines, parameters: wider)
+        XCTAssertFalse(windows.isEmpty)
+        func withWindows(_ values: [CashValidationWindow], source: String = "测试历史") -> ResearchCashEvidence {
+            ResearchCashEvidence(stockID: stock.id, currency: "CNY", result: parent, windows: values, source: source, fetchedAt: now, computedAt: now)
+        }
+        XCTAssertEqual(build(cash: withWindows(windows)).cash?.windows.count, windows.count)
+        XCTAssertNil(build(cash: withWindows(windows, source: "   ")).cash)
+        let first = try XCTUnwrap(windows.first)
+        var wrongCost = first.validation.parameters; wrongCost.feeRate += 0.01
+        let wrongResult = try CashBacktester.run(lines: CashBacktestDemo.validationLines, parameters: wrongCost, strategy: .dualMA, movingAverage: first.chosen)
+        let mixed = CashValidationWindow(training: first.training, validation: wrongResult, chosen: first.chosen)
+        XCTAssertNil(build(cash: withWindows([mixed])).cash, "Never present validation from another cost model")
+        let overlap = CashValidationWindow(training: first.training, validation: first.training, chosen: first.chosen)
+        XCTAssertNil(build(cash: withWindows([overlap])).cash)
     }
 }

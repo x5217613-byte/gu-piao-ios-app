@@ -16,6 +16,7 @@ final class EvidenceInteractionTests: XCTestCase {
             let research = app.buttons["研究"]; reveal(research, app); research.tap()
             let report = app.buttons["查看报告"]; reveal(report, app); XCTAssertTrue(report.isEnabled); report.tap()
             XCTAssertTrue(app.navigationBars["综合证据报告"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["研究快照只保留本次会话；重启清空，不是持久研究日志。"].exists)
             let summary = app.staticTexts["research-evidence-summary"]
             XCTAssertTrue(summary.label.contains(missing ? "暂时没有可用证据" : "已有部分证据"))
             capture(app, missing ? "08-report--ui-missing" : "08-report--ui-summary")
@@ -32,10 +33,19 @@ final class EvidenceInteractionTests: XCTestCase {
                 XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1319.76")).firstMatch.exists)
                 capture(app, "08-report--ui-original-result")
                 app.navigationBars.buttons.element(boundBy: 0).tap()
+                let validation = app.buttons["查看原现金样本外结果"]; reveal(validation, app); validation.tap()
+                XCTAssertTrue(app.navigationBars["现金整手样本外验证"].waitForExistence(timeout: 5))
+                XCTAssertFalse(app.navigationBars["滚动样本外验证"].exists)
+                capture(app, "08-report--ui-original-cash-validation")
+                app.navigationBars.buttons.element(boundBy: 0).tap()
             } else {
                 XCTAssertFalse(app.staticTexts["research-evidence-price"].exists)
                 XCTAssertFalse(app.staticTexts["research-evidence-cash"].exists)
                 let configure = app.buttons["配置并运行此标的回测"]; reveal(configure, app); XCTAssertTrue(configure.isEnabled)
+                configure.tap()
+                XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "演示AH配对A股")).firstMatch.exists || app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "演示AH配对A股")).firstMatch.exists)
+                capture(app, "08-report--ui-context-configuration")
+                app.navigationBars.buttons.element(boundBy: 0).tap()
             }
             XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
             app.navigationBars.buttons.element(boundBy: 0).tap()

@@ -45,7 +45,15 @@ struct BacktestView: View {
     @State private var busy = false
     @State private var message = ""
     @FocusState private var editing: Bool
-    init(initialStock: StockRef = StockRef.infer(code: "510300")) { _stock = State(initialValue: initialStock) }
+    private let contextStock: StockRef?
+    init(initialStock: StockRef? = nil) {
+        contextStock = initialStock
+        _stock = State(initialValue: initialStock ?? StockRef.infer(code: "510300"))
+    }
+    private var stockOptions: [StockRef] {
+        guard let contextStock else { return vm.watchlist }
+        return [contextStock] + vm.watchlist.filter { $0.id != contextStock.id }
+    }
     private var demo: Bool {
         #if DEBUG
         return ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1" && ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_CASH_BACKTEST"] == "1"
@@ -68,7 +76,7 @@ struct BacktestView: View {
                 ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成输入") { editing = false } }
             }
             .onAppear {
-                if !vm.watchlist.contains(stock), let first = vm.watchlist.first { stock = first }
+                if contextStock == nil, !vm.watchlist.contains(stock), let first = vm.watchlist.first { stock = first }
                 if demo { start = BacktestDate.date("2023-01-01"); end = BacktestDate.date(ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_CASH_VALIDATION"] == "1" ? "2023-07-19" : "2023-03-21") }
             }
             .onChange(of: stock) { _ in lotText = ""; lotAcknowledged = false }
@@ -87,7 +95,7 @@ struct BacktestView: View {
                     Label("标的", systemImage: "chart.bar")
                     Spacer()
                     Picker("标的", selection: $stock) {
-                        ForEach(vm.watchlist) { item in Text("\(item.name) \(item.displayCode)").tag(item) }
+                        ForEach(stockOptions) { item in Text("\(item.name) \(item.displayCode)").tag(item) }
                     }.labelsHidden().disabled(busy || vm.watchlist.isEmpty)
                 }.frame(minHeight: 44)
                 if vm.watchlist.isEmpty { Text("请先添加自选标的").foregroundStyle(.secondary) }
