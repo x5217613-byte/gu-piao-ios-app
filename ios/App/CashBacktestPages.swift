@@ -211,7 +211,13 @@ struct CashBacktestReportPage: View {
             }
             SpaceCard {
                 Text("资产曲线（含现金与持股估值）").font(.headline)
-                Chart(result.days) { day in LineMark(x: .value("日期", day.date), y: .value("资产", day.equity)) }.frame(height: 160)
+                Chart(Array(result.days.enumerated()), id: \.offset) { index, day in
+                    LineMark(x: .value("交易日序号", index + 1), y: .value("资产", day.equity))
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+                .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
+                .frame(height: 160)
+                Text("横轴为实际交易日序号：\(result.days.first?.date ?? "—") 至 \(result.days.last?.date ?? "—")，不补非交易日。").font(.caption).foregroundStyle(.secondary)
                 Text("末日尚持仓按前复权收盘估值，未扣未来卖出费；收益不是未来盈利概率。") .font(.caption).foregroundStyle(.secondary)
             }
             SpaceCard {
