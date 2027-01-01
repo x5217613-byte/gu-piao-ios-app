@@ -923,12 +923,13 @@ struct SpaceCard<Content: View>: View {
     @AppStorage("appAppearanceGPT") private var appearancePreference = ""
     @AppStorage("appAccentGPT") private var accentPreference = ""
     var goldBorder = false
+    var compact = false
     @ViewBuilder var content: Content
     var body: some View {
         let t = AppTheme.current(raw)
-        VStack(alignment: .leading, spacing: 12) { content }
+        VStack(alignment: .leading, spacing: compact ? 6 : 12) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(UIStyle.cardPadding)
+            .padding(compact ? 12 : UIStyle.cardPadding)
             .background(t.surface)
             .foregroundStyle(t.primaryText)
             .clipShape(RoundedRectangle(cornerRadius: UIStyle.cardRadius))

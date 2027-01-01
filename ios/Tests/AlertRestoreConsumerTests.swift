@@ -3,6 +3,23 @@ import XCTest
 
 @MainActor
 final class AlertRestoreConsumerTests: XCTestCase {
+    func testRebuiltRestoreModeUsesCurrentRevisionAndRejectsPriorPlan() throws {
+        let vm = isolatedViewModel()
+        var backup = vm.makeBackup(theme: "")
+        let incoming = PaperAccount(name: "isolated mode change", cash: 0, principal: 100000)
+        backup.accounts = [incoming]
+        backup.ledger?.accounts = [incoming]
+        backup.ledger?.safety = [incoming.id: AccountSafetyState(baselineAt: Date())]
+        let merge = try vm.previewRestore(backup, mode: "merge")
+        XCTAssertTrue(vm.commitLedger { $0.audit.append("concurrent revision") })
+        let replace = try vm.previewRestore(backup, mode: "replace")
+        XCTAssertEqual(replace.baseRevision, vm.ledger?.state.revision)
+        XCTAssertNotEqual(merge.requestID, replace.requestID)
+        XCTAssertFalse(vm.confirmRestore(merge))
+        XCTAssertTrue(vm.confirmRestore(replace))
+        XCTAssertEqual(vm.accounts.map(\.id), [incoming.id])
+        XCTAssertTrue(vm.confirmRestore(replace))
+    }
     func testConsumerRechecksCurrentTimeAndNeverRearmsFromInvalidQuotes() throws {
         let now = Date(timeIntervalSince1970: 1798682400)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("alert-invalid-\(UUID())")

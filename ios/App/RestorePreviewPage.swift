@@ -7,13 +7,24 @@ struct RestorePreviewPage: View {
     let confirm: () -> Void
     let cancel: () -> Void
     @State private var overwriteAcknowledged = false
+    @State private var replacementPlan: LedgerRestorePlan?
+    @State private var modeError: String?
+    private var activePlan: LedgerRestorePlan { replacementPlan ?? plan }
     var body: some View {
         AppPage(title: "恢复预览") {
             SpaceCard {
                 CardTitle(title: "核对备份", sub: "v\(payload.version) · \(backupDateText)")
-                Text(plan.mode == "merge" ? "合并：同ID账户冲突拒绝" : "覆盖：保留已知安全边界")
+                Picker("恢复方式", selection: Binding(get: { activePlan.mode }, set: { mode in
+                    overwriteAcknowledged = false
+                    do { replacementPlan = try vm.previewRestore(payload, mode: mode); modeError = nil }
+                    catch { modeError = "无法生成所选方式的预览，请取消后核对备份。" }
+                })) {
+                    Text("合并").tag("merge"); Text("覆盖").tag("replace")
+                }.pickerStyle(.segmented)
+                Text(activePlan.mode == "merge" ? "合并：同ID账户冲突拒绝" : "覆盖：保留已知安全边界")
+                if let modeError { Text(modeError).foregroundStyle(Color.warningGPT) }
             }
-            if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes) {
+            if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: activePlan.bytes) {
                 SpaceCard {
                     Text("恢复影响 · 当前 → 恢复后").font(.headline)
                     VStack(spacing: 0) {
@@ -41,13 +52,18 @@ struct RestorePreviewPage: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 16) {
-                    if vm.ledger?.state.revision != plan.baseRevision {
+                    if vm.ledger?.state.revision != activePlan.baseRevision {
                         Text("原账已有变化，请取消后重新预览。当前数据保持原样。")
                             .foregroundStyle(Color.warningGPT)
                     }
-                    if plan.mode == "replace" { Toggle("我已备份当前数据，理解覆盖会替换业务内容；安全边界与提醒完成记录仍保留", isOn: $overwriteAcknowledged).font(.subheadline) }
-                    Button("确认按所选方式恢复", action: confirm).buttonStyle(PrimaryPageButtonStyle())
-                        .frame(minHeight: 48).disabled(vm.ledger?.state.revision != plan.baseRevision || (plan.mode == "replace" && !overwriteAcknowledged))
+                    if activePlan.mode == "replace" { Toggle("我已备份当前数据，理解覆盖会替换业务内容；安全边界与提醒完成记录仍保留", isOn: $overwriteAcknowledged).font(.subheadline) }
+                    Button("确认按所选方式恢复") {
+                        if let replacementPlan {
+                            if vm.confirmRestore(replacementPlan) { cancel() }
+                            else { modeError = vm.ledgerError ?? "恢复未确认，请重新预览" }
+                        } else { confirm() }
+                    }.buttonStyle(PrimaryPageButtonStyle())
+                        .frame(minHeight: 48).disabled(modeError != nil || vm.ledger?.state.revision != activePlan.baseRevision || (activePlan.mode == "replace" && !overwriteAcknowledged))
                 }
             } else { Text("预览数据无效，不允许恢复。") }
             Button(action: cancel) {

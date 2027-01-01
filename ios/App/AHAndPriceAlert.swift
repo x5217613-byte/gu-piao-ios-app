@@ -254,7 +254,7 @@ struct PriceAlertsCard: View {
             Text("最近检查：\(DataFreshness.timeText(vm.priceAlertLastCheckedAt)) · 仅前台检查").font(.caption).foregroundStyle(.secondary)
             if mine.isEmpty { DataStateView(state: .empty, title: "还没有价格提醒", detail: "选择明确市场和代码的标的后创建。") }
             ForEach(mine) { alert in
-                SpaceCard {
+                SpaceCard(compact: true) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(alert.name).font(.headline)

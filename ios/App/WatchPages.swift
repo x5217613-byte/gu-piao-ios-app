@@ -160,13 +160,13 @@ struct PriceAlertCreationPage: View {
             Text("\(stock.market.badge) · \(stock.market.currencyName)").foregroundStyle(.secondary)
             SpaceCard {
                 Text("提醒条件").font(.headline)
-                Picker("条件", selection: $condition) { Text("到价").tag("price"); Text("涨跌幅").tag("change") }.pickerStyle(.segmented)
+                selectionRow([("到价", "price"), ("涨跌幅", "change")], selection: $condition)
                 Picker("方向", selection: $direction) { Text("达到／高于").tag("高于"); Text("达到／低于").tag("低于") }.pickerStyle(.segmented)
                 TextField(condition == "price" ? "阈值（\(stock.market.currencyName)）" : "当日涨跌幅阈值（%，跌幅填负数）", text: $target)
                     .font(.title2.weight(.semibold)).monospacedDigit()
                     .textFieldStyle(.roundedBorder).keyboardType(condition == "price" ? .decimalPad : .numbersAndPunctuation).frame(minHeight: 48)
                 Text("重复设置").font(.headline)
-                Picker("重复", selection: $repeatMode) { Text("一次").tag("once"); Text("重复").tag("repeat") }.pickerStyle(.segmented)
+                selectionRow([("一次", "once"), ("重复", "repeat")], selection: $repeatMode)
                 Text(repeatMode == "once" ? "首次满足条件后结束；暂停或恢复不会抹去已触发记录。" : "触发后须用有效数据回到阈值另一侧，才重新布防；持续满足不会刷屏。")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -186,5 +186,17 @@ struct PriceAlertCreationPage: View {
             if !message.isEmpty { Text(message).foregroundStyle(Color.warningGPT) }
             Text(PriceAlertEngine.foregroundNote).font(.caption).foregroundStyle(.secondary)
         }
+    }
+    private func selectionRow(_ options: [(String, String)], selection: Binding<String>) -> some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.1) { option in
+                Button { selection.wrappedValue = option.1 } label: {
+                    Text(option.0).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(selection.wrappedValue == option.1 ? Color.white : Color.primary)
+                        .background(selection.wrappedValue == option.1 ? Color.blue : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(.plain).accessibilityAddTraits(selection.wrappedValue == option.1 ? .isSelected : [])
+            }
+        }.padding(4).background(Color.blue.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
