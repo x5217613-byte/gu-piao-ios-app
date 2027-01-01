@@ -45,6 +45,7 @@ struct BacktestView: View {
     @State private var busy = false
     @State private var message = ""
     @FocusState private var editing: Bool
+    init(initialStock: StockRef = StockRef.infer(code: "510300")) { _stock = State(initialValue: initialStock) }
     private var demo: Bool {
         #if DEBUG
         return ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1" && ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_CASH_BACKTEST"] == "1"
@@ -183,12 +184,16 @@ struct BacktestView: View {
             guard let first = lines.first, config.startDate >= first.date else {
                 throw CashBacktestError.invalid("历史最早\(lines.first?.date ?? "未知")，不能覆盖所选起点；请缩短区间")
             }
+            let fetchedAt = Date()
             let computed = try CashBacktester.run(lines: lines, parameters: config, strategy: chosenStrategy)
             let validation: [CashValidationWindow]
             if chosenStrategy == .dualMA { validation = try CashWalkForward.run(lines: lines, parameters: config) }
             else { validation = [] }
             result = computed; windows = validation; stockForResult = chosenStock
             source = sourceNote; section = 1
+            vm.researchCashResults[chosenStock.id] = ResearchCashEvidence(stockID: chosenStock.id,
+                currency: chosenStock.market.currencyCode, result: computed, windows: validation,
+                source: sourceNote, fetchedAt: fetchedAt, computedAt: Date())
         } catch { message = error.localizedDescription }
     }
 }

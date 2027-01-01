@@ -1,6 +1,48 @@
 import XCTest
 
 final class EvidenceInteractionTests: XCTestCase {
+    func test08ReadOnlyReportSourcesOriginalResultAndMissingEvidence() {
+        for missing in [false, true] {
+            let app = XCUIApplication()
+            app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+            app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+            app.launchEnvironment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] = "1"
+            app.launchEnvironment["GUPIAO_UI_TEST_RESEARCH_FIXTURE"] = "1"
+            app.launchEnvironment[missing ? "GUPIAO_UI_TEST_REPORT_MISSING" : "GUPIAO_UI_TEST_EVIDENCE_REPORT"] = "1"
+            app.launch()
+            let hash = app.staticTexts["test-disk-hash"].label
+            XCTAssertFalse(hash.isEmpty)
+            app.tabBars.buttons["自选"].tap(); containing("演示AH配对A股", app).tap()
+            let research = app.buttons["研究"]; reveal(research, app); research.tap()
+            let report = app.buttons["查看报告"]; reveal(report, app); XCTAssertTrue(report.isEnabled); report.tap()
+            XCTAssertTrue(app.navigationBars["综合证据报告"].waitForExistence(timeout: 5))
+            let summary = app.staticTexts["research-evidence-summary"]
+            XCTAssertTrue(summary.label.contains(missing ? "暂时没有可用证据" : "已有部分证据"))
+            capture(app, missing ? "08-report--ui-missing" : "08-report--ui-summary")
+            if !missing {
+                let cash = app.staticTexts["research-evidence-cash"]; reveal(cash, app)
+                XCTAssertTrue(cash.label.contains("1319.76")); XCTAssertTrue(cash.label.contains("CNY"))
+                capture(app, "08-report--ui-cash")
+                let sources = app.buttons["展开来源与时刻"]; reveal(sources, app); sources.tap()
+                let historicalSource = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "体检历史来源：演示确定性历史")).firstMatch
+                reveal(historicalSource, app); XCTAssertTrue(historicalSource.label.contains("2023-03-21"))
+                capture(app, "08-report--ui-sources")
+                let original = app.buttons["查看原现金回测结果"]; reveal(original, app); original.tap()
+                XCTAssertTrue(app.navigationBars["现金整手回测报告"].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1319.76")).firstMatch.exists)
+                capture(app, "08-report--ui-original-result")
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+            } else {
+                XCTAssertFalse(app.staticTexts["research-evidence-price"].exists)
+                XCTAssertFalse(app.staticTexts["research-evidence-cash"].exists)
+                let configure = app.buttons["配置并运行此标的回测"]; reveal(configure, app); XCTAssertTrue(configure.isEnabled)
+            }
+            XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+            app.terminate()
+        }
+    }
     func test38TriggeredCompletedAndExpiredFiltersCannotReviveRules() {
         let app = XCUIApplication()
         app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"

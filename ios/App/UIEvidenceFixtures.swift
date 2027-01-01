@@ -10,6 +10,19 @@ enum UIEvidenceFixtures {
     }
     static var shares: Bool { enabled("GUPIAO_UI_TEST_SHARE_FIXTURE") }
     static var research: Bool { enabled("GUPIAO_UI_TEST_RESEARCH_FIXTURE") }
+    @MainActor static func seedReport(_ model: AppViewModel) {
+        let lines = CashBacktestDemo.lines
+        let source = "演示确定性历史 · 非真实行情 · 仅随机隔离宿主"
+        let now = Date()
+        model.researchHistories[aStock.id] = ResearchHistoryEvidence(stockID: aStock.id, lines: lines, source: source, fetchedAt: now)
+        let parameters = CashBacktestParameters(startDate: "2023-01-01", endDate: "2023-03-21", initialCash: 1000,
+            feeRate: 0.01, slippageRate: 0.10, lotSize: 10, lotConfirmation: "演示用户确认10股，非官方核实")
+        do {
+            let result = try CashBacktester.run(lines: lines, parameters: parameters, strategy: .dualMA)
+            model.researchCashResults[aStock.id] = ResearchCashEvidence(stockID: aStock.id, currency: "CNY", result: result,
+                windows: [], source: source, fetchedAt: now, computedAt: now)
+        } catch { preconditionFailure("Invalid isolated research report fixture: \(error)") }
+    }
     static let aStock = StockRef(code: "601318", name: "演示AH配对A股", market: .a)
     static let hStock = StockRef(code: "02318", name: "演示AH配对H股", market: .hk)
     static func seedTrade(_ account: inout PaperAccount) {

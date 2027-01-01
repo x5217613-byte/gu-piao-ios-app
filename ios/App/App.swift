@@ -64,6 +64,8 @@ struct GuPiaoApp: App {
                 if UIEvidenceFixtures.research {
                     for item in [UIEvidenceFixtures.aStock, UIEvidenceFixtures.hStock] { model.quotes[item.id] = UIEvidenceFixtures.quote(item) }
                 }
+                if UIEvidenceFixtures.enabled("GUPIAO_UI_TEST_EVIDENCE_REPORT") { UIEvidenceFixtures.seedReport(model) }
+                if UIEvidenceFixtures.enabled("GUPIAO_UI_TEST_REPORT_MISSING") { model.quotes.removeValue(forKey: UIEvidenceFixtures.aStock.id) }
                 if UIEvidenceFixtures.enabled("GUPIAO_UI_TEST_RISK_HOLDING") {
                     // One captured host observation time drives both source timestamps and validation.
                     let observedAt = Date()
@@ -304,6 +306,9 @@ final class AppViewModel: ObservableObject {
     @Published var calendarNote: String? = nil
     @Published var signalProblem: String? = nil
     @Published var trendByStock: [String: TrendAssessment] = [:]  // 历史相似走势（实验，历史统计）
+    @Published var researchHistories: [String: ResearchHistoryEvidence] = [:]
+    @Published var researchCashResults: [String: ResearchCashEvidence] = [:]
+    @Published var researchTrendResults: [String: ResearchTrendEvidence] = [:]
     private var lastTrendBias: [String: String] =
         Store.load("lastTrendBias", [String: String]())
     @Published var moreRoute: String? = nil   // 首页提醒直达更多子页

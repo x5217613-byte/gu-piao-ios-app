@@ -108,8 +108,8 @@ struct StockDetailView: View {
             NavigationLink { SimilarHistoryPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "chart.line.uptrend.xyaxis", title: "历史相似走势", sub: "实验 · 样本不足20不显示占比") }
             NavigationLink { RollingResearchPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "arrow.triangle.2.circlepath", title: "滚动样本外验证", sub: "当前仅双均线真实实现") }
             if AHPremium.pair(for: stock) != nil { NavigationLink { AppPage(title: "AH对照") { AHPremiumCard(stock: stock) } } label: { IconRow(icon: "arrow.left.arrow.right", title: "AH对照", sub: "仅已知配对，核对来源时刻") } }
-            Button("查看报告") {}.disabled(true).frame(minHeight: 48)
-            Text("独立综合研究报告尚未建立；上面的实际研究结果可分别查看，不拼凑成已验证报告。").font(.caption).foregroundStyle(.secondary)
+            NavigationLink("查看报告") { ResearchEvidenceReportPage(stock: stock) }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
+            Text("只读已有证据与缺项；不同币种、时点和实验结果分开，不拼凑综合评分或买卖结论。").font(.caption).foregroundStyle(.secondary)
         }.buttonStyle(.plain)
     }
     @MainActor private func load() async {
@@ -125,7 +125,10 @@ struct StockDetailView: View {
             if let result = await QuoteService.announcements(for: stock) { announcements = result; note = "" }
             else { note = "公告请求失败；保留已有公告及其原始时间。" }
         } else if section == .overview {
-            do { lines = try await QuoteService.klines(for: stock, limit: 250); note = "" }
+            do {
+                lines = try await QuoteService.klines(for: stock, limit: 250); note = ""
+                vm.researchHistories[stock.id] = ResearchHistoryEvidence(stockID: stock.id, lines: lines, source: "东财专题前复权收盘（日线，单历史源）", fetchedAt: Date())
+            }
             catch { note = "历史日K请求失败；旧结果若存在仅作原日期参考。" }
         }
     }
@@ -182,9 +185,12 @@ struct StockHealthPage: View {
             if !note.isEmpty { Text(note).foregroundStyle(.secondary) }
         }.task { await load() }
     }
-    private func load() async {
+    @MainActor private func load() async {
         guard vm.allowsNetwork else { return }
-        do { lines = try await QuoteService.klines(for: context.stock, limit: 250); fetchedAt = Date() }
+        do {
+            lines = try await QuoteService.klines(for: context.stock, limit: 250); fetchedAt = Date()
+            vm.researchHistories[context.stock.id] = ResearchHistoryEvidence(stockID: context.stock.id, lines: lines, source: "东财专题前复权收盘（日线，单历史源）", fetchedAt: fetchedAt)
+        }
         catch { note = "历史数据请求失败，已有结果保留原时刻。" }
         let value = await QuoteService.valuation(for: context.stock); pe = value.pe; pb = value.pb; roe = value.roe
     }
@@ -207,7 +213,14 @@ struct SimilarHistoryPage: View {
             if !note.isEmpty { Text(note) }
         }.task {
             guard vm.allowsNetwork else { return }
-            do { let lines = try await QuoteService.klines(for: context.stock, limit: 750); result = TrendProbability.assess(closes: lines.map(\.close), asOf: lines.last?.date ?? "", blockedReason: TrendProbability.blockReason(quote: vm.quotes[context.stock.id])) }
+            do {
+                let lines = try await QuoteService.klines(for: context.stock, limit: 750)
+                result = TrendProbability.assess(closes: lines.map(\.close), asOf: lines.last?.date ?? "", blockedReason: TrendProbability.blockReason(quote: vm.quotes[context.stock.id]))
+                if let result {
+                    vm.researchTrendResults[context.stock.id] = ResearchTrendEvidence(stockID: context.stock.id, result: result, observations: lines.count,
+                        source: "东财专题前复权收盘（日线，单历史源）", fetchedAt: Date())
+                }
+            }
             catch { note = "历史请求失败，不生成占比。" }
         }
     }
