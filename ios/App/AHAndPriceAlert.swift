@@ -262,12 +262,7 @@ struct PriceAlertsCard: View {
                         }
                         Spacer()
                         Toggle("启用\(alert.name)提醒", isOn: Binding(get: { alert.enabled }, set: { on in
-                            _ = vm.commitLedger { state in
-                                if let i = state.priceAlerts.firstIndex(where: { $0.id == alert.id }) {
-                                    state.priceAlerts[i].enabled = on
-                                    if on { state.priceAlerts[i].armed = true }
-                                }
-                            }
+                            _ = vm.setPriceAlertEnabled(alert.id, enabled: on)
                         })).labelsHidden().disabled(alert.repeatMode == "once" && alert.triggerCount > 0)
                     }
                     Text(alert.repeatMode == "once" && alert.triggerCount > 0 ? "一次提醒已完成" : alert.enabled ? "规则已开启" : "规则已关闭").font(.subheadline.weight(.semibold))

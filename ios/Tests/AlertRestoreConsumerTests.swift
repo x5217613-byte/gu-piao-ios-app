@@ -3,6 +3,53 @@ import XCTest
 
 @MainActor
 final class AlertRestoreConsumerTests: XCTestCase {
+    func testRuleToggleAndRestartNeverRearmUntilValidOppositeQuote() throws {
+        let now = Date(timeIntervalSince1970: 1798682400)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("alert-toggle-\(UUID())")
+        let suite = "test.alert-toggle.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }
+        let url = directory.appendingPathComponent("state.json")
+        let vm = AppViewModel(stateURL: url, defaults: defaults, allowsNetwork: false)
+        let alert = PriceAlert(code: "510300", name: "fixture", direction: "高于", targetPrice: 100, repeatMode: "repeat")
+        let completed = PriceAlert(code: "600000", name: "completed", direction: "高于", targetPrice: 100,
+                                   enabled: false, armed: false, triggerCount: 1, repeatMode: "once")
+        XCTAssertTrue(vm.commitLedger { $0.priceAlerts = [alert, completed] })
+        func quote(_ price: Double, trusted: Bool = true) -> Quote {
+            var q = Quote(code: alert.code, name: alert.name, price: price, changePct: price - 100,
+                          prevClose: 100, volume: 1000, quoteTime: now, fetchedAt: now, source: "fixture", crossNote: "fixture")
+            q.open = price; q.high = price; q.low = price; q.trusted = trusted
+            return q
+        }
+        vm.quotes[alert.stockId] = quote(101)
+        vm.evaluatePriceAlerts(now: now)
+        XCTAssertEqual(vm.priceAlerts[0].triggerCount, 1)
+        XCTAssertFalse(vm.priceAlerts[0].armed)
+        XCTAssertTrue(vm.setPriceAlertEnabled(alert.id, enabled: false))
+        XCTAssertTrue(vm.setPriceAlertEnabled(alert.id, enabled: true))
+        XCTAssertFalse(vm.priceAlerts[0].armed, "Enabling checks must preserve the triggered latch")
+        vm.evaluatePriceAlerts(now: now)
+        XCTAssertEqual(vm.reminders.count, 1)
+        XCTAssertEqual(vm.priceAlerts[0].triggerCount, 1)
+        let bytes = try Data(contentsOf: url)
+        XCTAssertFalse(vm.setPriceAlertEnabled(completed.id, enabled: true))
+        XCTAssertEqual(try Data(contentsOf: url), bytes, "Completed once rule rejection must not write")
+        let restarted = AppViewModel(stateURL: url, defaults: defaults, allowsNetwork: false)
+        restarted.quotes[alert.stockId] = quote(101)
+        restarted.evaluatePriceAlerts(now: now)
+        XCTAssertEqual(restarted.reminders.count, 1)
+        restarted.quotes[alert.stockId] = quote(99, trusted: false)
+        restarted.evaluatePriceAlerts(now: now)
+        XCTAssertFalse(restarted.priceAlerts[0].armed, "Invalid opposite-side quote cannot rearm")
+        restarted.quotes[alert.stockId] = quote(99)
+        restarted.evaluatePriceAlerts(now: now)
+        XCTAssertTrue(restarted.priceAlerts[0].armed)
+        restarted.quotes[alert.stockId] = quote(101)
+        restarted.evaluatePriceAlerts(now: now)
+        XCTAssertEqual(restarted.priceAlerts[0].triggerCount, 2)
+        XCTAssertEqual(restarted.reminders.count, 2)
+    }
+
     func testRebuiltRestoreModeUsesCurrentRevisionAndRejectsPriorPlan() throws {
         let vm = isolatedViewModel()
         var backup = vm.makeBackup(theme: "")

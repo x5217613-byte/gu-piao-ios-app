@@ -324,6 +324,19 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    /// Rule switches resume checks without resetting the trigger latch or completion.
+    @discardableResult
+    func setPriceAlertEnabled(_ id: UUID, enabled: Bool) -> Bool {
+        commitLedger { state in
+            guard let index = state.priceAlerts.firstIndex(where: { $0.id == id }),
+                  !(enabled && state.priceAlerts[index].repeatMode == "once" && state.priceAlerts[index].triggerCount > 0) else {
+                throw StateError.invalid
+            }
+            // Enabling resumes checks; only a valid quote crossing back may rearm.
+            state.priceAlerts[index].enabled = enabled
+        }
+    }
+
     /// 自定义价格提醒评估：行情新鲜且双源校验通过（canTrigger）才触发，
     /// 过期/冲突/时间未知/缓存不触发也不重新布防；触发进提醒中心且不重复。
     func evaluatePriceAlerts(now: Date = Date()) {
