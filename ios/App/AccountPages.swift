@@ -151,7 +151,7 @@ struct AccountLedgerPage: View {
                 ForEach(records) { trade in
                     SpaceCard {
                         Text("\(trade.side) · \(trade.name) \(trade.shares)股").font(.headline)
-                        Text(trade.createdAt.formatted(date: .numeric, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                        Text("\(PageDateText.beijing(trade.createdAt))（北京时间）").font(.caption).foregroundStyle(.secondary)
                         LabeledContent("成交金额", value: vm.accountMoney(trade.amount, account: account))
                         LabeledContent("本笔费用", value: vm.accountMoney(trade.fee, account: account))
                         DisclosureGroup("价格与来源依据") {

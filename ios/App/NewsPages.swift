@@ -95,7 +95,7 @@ struct WeeklyReviewPage: View {
     }
     var body: some View {
         AppPage(title: "复盘周报") {
-            Text("最近7日 · \(interval.start.formatted(date: .numeric, time: .omitted)) — \(now.formatted(date: .numeric, time: .omitted))")
+            Text("最近7日 · \(PageDateText.beijing(interval.start, includeTime: false)) — \(PageDateText.beijing(now, includeTime: false))（北京时间）")
                 .font(.subheadline).foregroundStyle(.secondary)
             if vm.accounts.isEmpty {
                 DataStateView(state: .empty, title: "暂无模拟账户", detail: "此处仅汇总真实保留的模拟流水，不生成演示收益。")

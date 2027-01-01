@@ -1,5 +1,15 @@
 import SwiftUI
 
+enum PageDateText {
+    static func beijing(_ date: Date, includeTime: Bool = true) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = includeTime ? "yyyy年M月d日 HH:mm" : "yyyy年M月d日"
+        return formatter.string(from: date)
+    }
+}
+
 struct BlueChoice<Value: Hashable>: View {
     let options: [(String, Value)]
     @Binding var selection: Value
