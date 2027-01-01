@@ -6,7 +6,7 @@ final class ResearchEvidenceTests: XCTestCase {
     private var now: Date { BacktestDate.date("2026-12-31").addingTimeInterval(10 * 3600) }
     private func quote() -> Quote {
         var q = Quote(code: stock.code, name: stock.name, price: 10, changePct: 0, quoteTime: now, fetchedAt: now, source: "明确测试来源", crossNote: "测试一致")
-        q.prevClose = 10; q.volume = 10000
+        q.prevClose = 10; q.open = 10; q.high = 10; q.low = 10; q.volume = 10000
         return q
     }
     private func build(quote: Quote? = nil, history: ResearchHistoryEvidence? = nil, cash: ResearchCashEvidence? = nil) -> ResearchEvidence {
@@ -32,15 +32,24 @@ final class ResearchEvidenceTests: XCTestCase {
         XCTAssertNil(build(history: ResearchHistoryEvidence(stockID: stock.id, lines: lines, source: "", fetchedAt: now)).volatility)
         XCTAssertNil(build(history: ResearchHistoryEvidence(stockID: stock.id, lines: lines, source: "测试日线", fetchedAt: nil)).volatility)
         XCTAssertNil(build(history: ResearchHistoryEvidence(stockID: stock.id, lines: lines + [KLine(date: "2027-01-01", close: 100)], source: "测试日线", fetchedAt: now)).volatility)
+        // Fetch/now is 2026-12-31 10:00 Asia/Shanghai (02:00 UTC), after the original asOf.
+        XCTAssertEqual(BacktestDate.text(now), "2026-12-31")
+        XCTAssertTrue(QuoteValidation.canDisplay(quote(), now: now))
+        XCTAssertNotNil(build(quote: quote()).price)
         let assessment = TrendAssessment(bias: "中性", basis: "测试原统计", sampleCount: 5, invalidation: "缺数据失效", asOf: "2023-03-21")
-        func report(_ id: String, source: String, fetched: Date) -> ResearchEvidence {
-            let trend = ResearchTrendEvidence(stockID: id, result: assessment, observations: 80, source: source, fetchedAt: fetched)
+        func report(_ id: String, source: String, fetched: Date, asOf: String = "2023-03-21") -> ResearchEvidence {
+            var original = assessment; original.asOf = asOf
+            let trend = ResearchTrendEvidence(stockID: id, result: original, observations: 80, source: source, fetchedAt: fetched)
             return ResearchEvidence.make(stock: stock, quote: quote(), history: nil, trend: trend, cash: nil, now: now)
         }
         XCTAssertEqual(report(stock.id, source: "测试日线", fetched: now).trendText, assessment.summaryText)
         XCTAssertNil(report("HK:510300", source: "测试日线", fetched: now).trendText)
         XCTAssertNil(report(stock.id, source: "   ", fetched: now).trendText)
         XCTAssertNil(report(stock.id, source: "测试日线", fetched: now.addingTimeInterval(1)).trendText)
+        XCTAssertNil(report(stock.id, source: "测试日线", fetched: BacktestDate.date("2023-03-20")).trendText,
+                     "An asOf after the original fetch day must remain rejected")
+        XCTAssertNil(report(stock.id, source: "测试日线", fetched: now, asOf: "2027-01-01").trendText)
+        XCTAssertNil(report(stock.id, source: "测试日线", fetched: now, asOf: "未知").trendText)
     }
     func testCashNumbersAndParametersAreOriginalEngineResultWithoutCrossCurrencyMerge() throws {
         let parameters = CashBacktestParameters(startDate: "2023-01-01", endDate: "2023-03-21", initialCash: 1000,

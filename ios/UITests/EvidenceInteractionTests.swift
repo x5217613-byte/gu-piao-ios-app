@@ -208,14 +208,22 @@ final class EvidenceInteractionTests: XCTestCase {
         let share = app.buttons[title]; reveal(share, app); XCTAssertTrue(share.isEnabled); share.tap()
         let actions = ["Copy", "拷贝", "复制", "Save to Files", "存储到文件", "存储到“文件”"] as NSArray
         let available = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", actions)).firstMatch
-        let close = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "header.closeButton", ["close", "Close", "关闭", "Cancel", "取消"] as NSArray)).firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+        // ShareLink's remote activity view loads asynchronously on its first presentation.
+        // Observe the actual system container and actionable controls, not a fixed delay.
+        let sheet = app.otherElements["ActivityListView"].firstMatch
+        let close = sheet.buttons["header.closeButton"].firstMatch
+        let ready = NSPredicate { _, _ in
+            sheet.exists && close.exists && close.isHittable && available.exists && available.isEnabled
+        }
+        let readiness = XCTNSPredicateExpectation(predicate: ready, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [readiness], timeout: 15), .completed, app.debugDescription)
         capture(app, "\(page)-share--ui-system-open")
         XCTAssertTrue(available.waitForExistence(timeout: 5), "System sheet must expose an available action; none is executed")
         XCTAssertTrue(available.isEnabled)
         let actual = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", actions)).allElementsBoundByIndex
         print("SYSTEM_SHARE_AVAILABLE \(page): \(actual.filter { $0.isEnabled }.map(\.label))")
         close.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(share.waitForExistence(timeout: 5)); XCTAssertTrue(share.isHittable)
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
         XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash, "Opening and cancelling export must not change account bytes")
