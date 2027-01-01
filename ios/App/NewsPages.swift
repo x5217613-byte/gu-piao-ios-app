@@ -109,7 +109,7 @@ struct WeeklyReviewPage: View {
                 } else { Text("先选择账户，人民币与港币不混算。").foregroundStyle(.secondary) }
             }
             SpaceCard {
-                Text("本周研究记录").font(.headline)
+                Label("本周研究记录", systemImage: "book").font(.title3.weight(.semibold))
                 Text("尚未建立研究活动日志，不能根据打开次数或当前自选猜测本周研究了什么。")
                 Text("期初/期末净值与资金流历史不足，收益待建立基线；不画虚构周收益曲线。").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -118,6 +118,7 @@ struct WeeklyReviewPage: View {
     @ViewBuilder private func weeklyAccount(_ account: PaperAccount) -> some View {
         let trades = WeeklyLedger.trades(account, from: interval.start, to: interval.end)
         SpaceCard {
+            Label("模拟表现与费用", systemImage: "chart.bar").font(.title3.weight(.semibold))
             Text(account.name).font(.title3.weight(.semibold))
             Text(vm.accountSafety[account.id]?.currency ?? "币种待核对")
             LabeledContent("保留的本周成交", value: "\(trades.count) 笔")
@@ -130,7 +131,7 @@ struct WeeklyReviewPage: View {
         if trades.isEmpty { DataStateView(state: .empty, title: "本区间没有保留成交", detail: "不以当前信号补造历史交易。") }
         else {
             SpaceCard {
-                Text("需要复核的实际记录").font(.headline)
+                Label("需要复核的实际记录", systemImage: "checkmark.square").font(.title3.weight(.semibold))
                 ForEach(trades.prefix(5)) { trade in
                     Text("\(trade.side) \(trade.name) · \(trade.shares)股 · 费用\(vm.accountMoney(trade.fee, account: account))")
                     Text(trade.reason).font(.caption).foregroundStyle(.secondary)

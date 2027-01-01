@@ -720,7 +720,7 @@ struct BackupView: View {
     var body: some View {
         AppPage(title: "备份与恢复") {
             SpaceCard {
-                Text("备份版本v2").font(.headline)
+                Label("备份版本v2", systemImage: "doc.text").font(.title3.weight(.semibold))
                 Text("包含账户、基线、暂停边界、提醒去重和主题设置；本地文件不上传。").font(.subheadline).foregroundStyle(.secondary)
                 Text(lastGenerated > 0 ? "最近生成：\(DataFreshness.timeText(Date(timeIntervalSince1970: lastGenerated)))；是否另存请自行核对" : "尚无本机备份生成记录").font(.caption).foregroundStyle(.secondary)
                 DisclosureGroup("查看备份内容数量") {

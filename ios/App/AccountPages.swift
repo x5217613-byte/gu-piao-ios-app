@@ -142,7 +142,13 @@ struct AccountLedgerPage: View {
         AppPage(title: "交易流水") {
             if let account = vm.accounts.first(where: { $0.id == context.accountID }) {
                 Text("\(account.name) · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")")
-                Picker("日期范围", selection: $days) { Text("近7日").tag(7); Text("近30日").tag(30); Text("全部日期").tag(0) }.pickerStyle(.segmented)
+                SpaceCard {
+                    HStack {
+                        Label("日期筛选", systemImage: "calendar").font(.headline)
+                        Spacer()
+                        Picker("日期范围", selection: $days) { Text("近7日").tag(7); Text("近30日").tag(30); Text("全部日期").tag(0) }.pickerStyle(.menu)
+                    }
+                }
                 Picker("流水类别", selection: $category) { ForEach(["全部", "成交", "费用"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
                 Picker("成交方向", selection: $side) { ForEach(["全部", "买入", "卖出"], id: \.self) { Text($0) } }.pickerStyle(.menu)
                 let records = account.trades.filter { trade in
@@ -153,18 +159,7 @@ struct AccountLedgerPage: View {
                 if category == "费用" { Text("显示有费用的原成交记录，不另造费用成交或重复计数。").font(.caption).foregroundStyle(.secondary) }
                 if records.isEmpty { DataStateView(state: .empty, title: "本筛选没有成交", detail: "校准审计不伪装成交，不补过去交易。") }
                 ForEach(records) { trade in
-                    SpaceCard {
-                        Text("\(trade.side) · \(trade.name) \(trade.shares)股").font(.headline)
-                        Text("\(PageDateText.beijing(trade.createdAt))（北京时间）").font(.caption).foregroundStyle(.secondary)
-                        LabeledContent("成交金额", value: vm.accountMoney(trade.amount, account: account))
-                        LabeledContent("本笔费用", value: vm.accountMoney(trade.fee, account: account))
-                        DisclosureGroup("价格与来源依据") {
-                            Text("采用价格 \(String(format: "%.3f", trade.price))；行情来源时间 \(trade.quoteTimeText)")
-                            Text(trade.sourceText ?? "旧流水未记录来源")
-                            Text("抓取时间：本流水未独立记录，不用成交时间替代")
-                            Text(trade.reason)
-                        }.font(.subheadline)
-                    }
+                    AccountLedgerTradeCard(account: account, trade: trade)
                 }
                 ShareLink(item: (["模拟流水 · \(account.name) · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")"] + records.map { "\($0.createdAt.formatted()) · \($0.side) · \($0.name) \($0.shares)股 · 成交额 \($0.amount) · 费用 \($0.fee) · 原因 \($0.reason)" }).joined(separator: "\n")) { Label("导出模拟流水", systemImage: "square.and.arrow.up") }.buttonStyle(PrimaryPageButtonStyle()).disabled(records.isEmpty)
                 let adjustments = vm.ledger?.state.audit.filter { $0.contains(account.id.uuidString) } ?? []
@@ -179,6 +174,52 @@ struct AccountLedgerPage: View {
                     }
                 }
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表。") }
+        }
+    }
+}
+
+private struct AccountLedgerTradeCard: View {
+    @EnvironmentObject var vm: AppViewModel
+    let account: PaperAccount
+    let trade: TradeRecord
+    var body: some View {
+        SpaceCard {
+            HStack(alignment: .top) {
+                Text("\(PageDateText.beijing(trade.createdAt))（北京时间）").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text(trade.side).font(.caption.weight(.semibold)).foregroundStyle(.blue)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(trade.name).font(.headline)
+                        Text(trade.code).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider().frame(height: 40)
+                    metric("股数", "\(trade.shares)")
+                    metric("成交额", vm.accountMoney(trade.amount, account: account))
+                    metric("费用", vm.accountMoney(trade.fee, account: account))
+                }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(trade.name) · \(trade.code)").font(.headline)
+                    LabeledContent("股数", value: "\(trade.shares)")
+                    LabeledContent("成交额", value: vm.accountMoney(trade.amount, account: account))
+                    LabeledContent("费用", value: vm.accountMoney(trade.fee, account: account))
+                }
+            }
+            DisclosureGroup("价格与来源依据") {
+                Text("采用价格 \(String(format: "%.3f", trade.price))；行情来源时间 \(trade.quoteTimeText)")
+                Text(trade.sourceText ?? "旧流水未记录来源")
+                Text("抓取时间：本流水未独立记录，不用成交时间替代")
+                Text(trade.reason)
+                Text("原流水只保留费用合计，不补造佣金或印花税分项。")
+            }.font(.subheadline)
+        }
+    }
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.headline).monospacedDigit()
         }
     }
 }
@@ -205,18 +246,18 @@ struct AccountReviewPage: View {
                 let summary = TradeReview.summaryLines(accounts: [selectedAccount(account, trades: selected)], currentPrices: prices)
                 Text("\(account.name) · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")").font(.headline)
                 SpaceCard {
-                    Label("这期做了什么", systemImage: "list.bullet.rectangle").font(.headline)
+                    Label("这期做了什么", systemImage: "doc.text").font(.title3.weight(.semibold))
                     Text("筛选内共\(selected.count)笔实际模拟流水").font(.title3)
                     Text("买入\(selected.filter { $0.side.contains("买") }.count)笔 · 卖出\(selected.filter { $0.side.contains("卖") }.count)笔")
                 }
                 SpaceCard {
-                    Label("模拟结果与费用", systemImage: "chart.bar").font(.headline)
+                    Label("模拟结果与费用", systemImage: "chart.bar").font(.title3.weight(.semibold))
                     if let fees = WeeklyLedger.fees(selected) { LabeledContent("本期记录费用", value: vm.accountMoney(fees, account: account)) }
                     Text("没有完整期间成本与绩效基线时，不生成区间收益率或基准差。").font(.subheadline).foregroundStyle(.secondary)
                     DisclosureGroup("按当前有效价做方向对照") { ForEach(summary, id: \.self) { Text($0).font(.subheadline) } }
                 }
                 SpaceCard {
-                    Label("下次复核什么", systemImage: "checklist").font(.headline)
+                    Label("下次复核什么", systemImage: "checkmark.square").font(.title3.weight(.semibold))
                     Text("独立规则偏离审计尚未建立，不能推断偏离次数。复核原流水的来源、时刻、费用和当时规则。")
                     Text("买入后价格变高或卖出后变低只是方向对照，不是策略盈利。").font(.caption).foregroundStyle(.secondary)
                 }
