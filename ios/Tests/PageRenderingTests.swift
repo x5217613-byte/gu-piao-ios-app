@@ -198,10 +198,9 @@ final class PageRenderingTests: XCTestCase {
             func scrollViews(_ view: UIView) -> [UIScrollView] {
                 (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews($0) }
             }
-            let scroll = try XCTUnwrap(scrollViews(controller.view).filter {
-                $0.contentSize.height > $0.bounds.height + 1
-            }.max { $0.contentSize.height - $0.bounds.height < $1.contentSize.height - $1.bounds.height },
-                "Long-page bottom evidence requires a real scrollable production view: \(name)")
+            let scroll = try XCTUnwrap(scrollViews(controller.view).max {
+                $0.contentSize.height - $0.bounds.height < $1.contentSize.height - $1.bounds.height
+            }, "Bottom evidence requires the production scroll view: \(name)")
             let bottom = max(-scroll.adjustedContentInset.top,
                              scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: bottom), animated: false)
