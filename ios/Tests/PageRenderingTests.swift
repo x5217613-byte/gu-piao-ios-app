@@ -118,6 +118,13 @@ final class PageRenderingTests: XCTestCase {
             UserDefaults.standard.set(AppTheme.light.rawValue, forKey: "appThemeGPT")
             try capture(name: name + "--light", view: view, tab: tab, vm: vm, root: root, dark: false, large: false)
         }
+        // First-screen images cannot show whether long-page actions clear the tab bar.
+        // Render the production scroll view at its bottom in this temporary fixture only.
+        let bottomPageIDs: Set<String> = ["17", "20", "22", "23", "38", "41"]
+        for (name, view, tab) in pages where bottomPageIDs.contains(String(name.prefix(2))) {
+            try capture(name: name + "--bottom", view: view, tab: tab, vm: vm, root: root,
+                        dark: false, large: false, scrollToBottom: true)
+        }
         // State captures use the same production views and this temporary fixture model only.
         let originalWatch = vm.watchlist, originalQuotes = vm.quotes
         vm.watchlist = []
@@ -155,9 +162,10 @@ final class PageRenderingTests: XCTestCase {
         UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
         try capture(name: "25-news-hub--large-type", view: AnyView(NewsHubPage()), tab: .more, vm: vm, root: root, dark: false, large: true)
         XCTAssertEqual(DenyFixtureNetwork.attempted, 0, "候选截图不得请求真实网络")
-        print("RENDER_EVIDENCE \(pages.count + 7) PNGs; test fixture only; no visual acceptance claimed")
+        print("RENDER_EVIDENCE \(pages.count + 7 + bottomPageIDs.count) PNGs; test fixture only; no visual acceptance claimed")
     }
-    private func capture(name: String, view: AnyView, tab: PrimaryTab, vm: AppViewModel, root: URL, dark: Bool, large: Bool) throws {
+    private func capture(name: String, view: AnyView, tab: PrimaryTab, vm: AppViewModel, root: URL, dark: Bool, large: Bool,
+                         scrollToBottom: Bool = false) throws {
         let oldWindow = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
         let content = TabView(selection: .constant(tab.rawValue)) {
             ForEach(PrimaryTab.allCases) { item in
@@ -186,6 +194,21 @@ final class PageRenderingTests: XCTestCase {
         window.rootViewController = controller; window.makeKeyAndVisible()
         controller.view.frame = window.bounds; controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+        if scrollToBottom {
+            func scrollViews(_ view: UIView) -> [UIScrollView] {
+                (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews($0) }
+            }
+            let scroll = try XCTUnwrap(scrollViews(controller.view).filter {
+                $0.contentSize.height > $0.bounds.height + 1
+            }.max { $0.contentSize.height - $0.bounds.height < $1.contentSize.height - $1.bounds.height },
+                "Long-page bottom evidence requires a real scrollable production view: \(name)")
+            let bottom = max(-scroll.adjustedContentInset.top,
+                             scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: bottom), animated: false)
+            scroll.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+            XCTAssertEqual(scroll.contentOffset.y, bottom, accuracy: 1, "Bottom must be reached: \(name)")
+        }
         let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         defer { window.isHidden = true; oldWindow?.makeKeyAndVisible() }
         let data = try XCTUnwrap(image.pngData()); XCTAssertGreaterThan(data.count, 1000)
