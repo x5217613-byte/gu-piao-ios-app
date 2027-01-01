@@ -49,21 +49,22 @@ final class AlertRestoreConsumerTests: XCTestCase {
                 let keys = try XCTUnwrap(vm.ledger?.state.reminderDedupKeys)
                 var backup = vm.makeBackup(theme: "")
                 backup.version = 1; backup.ledger = nil
-                // Alert-only merge must not re-import the current account IDs.
-                // Keep the separate same-account merge rejection covered explicitly.
+                // Backups require a nonempty account list, and merge rejects current IDs.
+                // Use a valid disjoint temporary account while retaining both guards.
                 if mode == "merge" {
                     XCTAssertThrowsError(try vm.previewRestore(backup, mode: mode)) { error in
                         guard case StateError.revisionConflict = error else {
                             return XCTFail("Expected account overlap conflict, got \(error)")
                         }
                     }
-                    backup.accounts = []
+                    backup.accounts = [PaperAccount(name: "isolated incoming", cash: 0, principal: 100000)]
                 }
                 let bytes = try JSONEncoder().encode(alert)
                 var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
                 for key in ["condition", "repeatMode", "triggerCount", "missingCondition", "missingRepeatMode"] { fields.removeValue(forKey: key) }
                 let legacy = try JSONDecoder().decode(PriceAlert.self, from: JSONSerialization.data(withJSONObject: fields))
                 backup.priceAlerts = [legacy]
+                XCTAssertNil(AppViewModel.backupProblem(backup), "Fixture must pass backup validation before exercising restore")
                 let revision = vm.ledger?.state.revision
                 let beforePreview = try Data(contentsOf: url)
                 _ = try vm.previewRestore(backup, mode: mode) // cancel is zero writes
@@ -90,10 +91,13 @@ final class AlertRestoreConsumerTests: XCTestCase {
                 var conflict = restarted.makeBackup(theme: "")
                 // Reach the alert rule guard, rather than the account overlap guard.
                 if mode == "merge" {
-                    conflict.ledger?.accounts = []
-                    conflict.ledger?.safety = [:]
+                    let incoming = PaperAccount(name: "isolated changed-rule backup", cash: 0, principal: 100000)
+                    conflict.accounts = [incoming]
+                    conflict.ledger?.accounts = [incoming]
+                    conflict.ledger?.safety = [incoming.id: AccountSafetyState(baselineAt: now)]
                 }
                 conflict.ledger?.priceAlerts[0].targetPrice = 90
+                XCTAssertNil(AppViewModel.backupProblem(conflict), "Changed rule fixture must reach the rule conflict guard")
                 XCTAssertThrowsError(try restarted.previewRestore(conflict, mode: mode)) { error in
                     guard case StateError.revisionConflict = error else {
                         return XCTFail("Expected changed rule conflict, got \(error)")
