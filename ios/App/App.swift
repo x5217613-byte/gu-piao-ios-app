@@ -18,11 +18,16 @@ struct GuPiaoApp: App {
         let testing = uiTesting || env["GUPIAO_ISOLATED_TEST_HOST"] == "1" || env["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
         isolatedTestHost = testing
         if testing {
-            let suite = UserDefaults(suiteName: "test.host.\(UUID().uuidString)")!
+            // A UUID supplied by a UI test survives process termination without sharing
+            // storage with another test or the normal application ledger.
+            let session = uiTesting ? env["GUPIAO_UI_TEST_SESSION"].flatMap(UUID.init(uuidString:)) : nil
+            let testID = session?.uuidString ?? UUID().uuidString
+            let suite = UserDefaults(suiteName: "test.host.\(testID)")!
             #if DEBUG
             Store.testDefaults = suite
             #endif
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-host-\(UUID().uuidString)/state.json")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-host-\(testID)/state.json")
+            let needsSeed = !FileManager.default.fileExists(atPath: url.path)
             let model = AppViewModel(stateURL: url, defaults: suite, allowsNetwork: false)
             #if DEBUG
             if uiTesting {
@@ -30,6 +35,7 @@ struct GuPiaoApp: App {
                 UserDefaults.standard.set("light", forKey: "appAppearanceGPT")
                 UserDefaults.standard.set("blue", forKey: "appAccentGPT")
                 let stock = StockRef(code: "510300", name: "测试夹具ETF", market: .a)
+                if needsSeed {
                 _ = model.commitLedger { state in
                     state.watchlist = [stock]
                     state.priceAlerts = [PriceAlert(code: stock.code, name: stock.name, direction: "高于", targetPrice: 11)]
@@ -40,6 +46,7 @@ struct GuPiaoApp: App {
                     }
                 }
                 Store.save("backupBeforeImport", model.makeBackup(theme: AppTheme.light.rawValue))
+                }
                 if let state = env["GUPIAO_UI_TEST_QUOTE_STATE"] {
                     if state == "loading" { model.refreshingQuotes = true }
                     else {
@@ -69,6 +76,8 @@ struct GuPiaoApp: App {
                     Text("测试夹具 · 演示数据 · 不是真实行情")
                     Text("测试修订 \(vm.ledger?.state.revision ?? -1)")
                         .font(.caption2).accessibilityIdentifier("test-ledger-revision")
+                    Text(vm.priceAlerts.map { "\($0.id.uuidString)|v\($0.ruleVersion)|\($0.targetPrice)|triggers=\($0.triggerCount)" }.joined(separator: ";"))
+                        .font(.caption2).accessibilityIdentifier("test-alert-state")
                     ContentView().environmentObject(vm)
                 }
             }

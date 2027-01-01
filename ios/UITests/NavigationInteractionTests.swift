@@ -174,4 +174,37 @@ final class NavigationInteractionTests: XCTestCase {
             app.swipeDown(); app.swipeDown()
         }
     }
+
+    func testChangedAlertSurvivesProcessRestartWithoutDuplicateRule() {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launch()
+        let original = app.staticTexts["test-alert-state"].label
+        let originalID = String(original.split(separator: "|")[0])
+        XCTAssertEqual(original, "\(originalID)|v1|11.0|triggers=0")
+        app.tabBars.buttons["更多"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "价格提醒")).firstMatch.tap()
+        app.buttons["编辑"].firstMatch.tap()
+        let field = app.textFields["price-alert-threshold"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "12.5")
+        app.buttons["完成输入"].tap()
+        let save = app.buttons["保存提醒"]; reveal(save, in: app); save.tap()
+        XCTAssertTrue(app.buttons["编辑"].firstMatch.waitForExistence(timeout: 3))
+        let expected = "\(originalID)|v2|12.5|triggers=0"
+        XCTAssertEqual(app.staticTexts["test-alert-state"].label, expected)
+        let revision = app.staticTexts["test-ledger-revision"].label
+        capture(app, "38-price-alert--ui-changed-saved")
+        app.terminate(); app.launch()
+        XCTAssertEqual(app.staticTexts["test-alert-state"].label, expected, "Same ID and one rule must survive actual process restart")
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "Restart must not seed or commit again")
+        app.tabBars.buttons["更多"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "价格提醒")).firstMatch.tap()
+        XCTAssertEqual(app.buttons["编辑"].count, 1)
+        app.buttons["编辑"].firstMatch.tap()
+        XCTAssertEqual(field.value as? String, "12.5")
+        capture(app, "39-price-alert--ui-changed-restarted")
+    }
 }
