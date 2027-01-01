@@ -1,6 +1,86 @@
 import XCTest
 
 final class EvidenceInteractionTests: XCTestCase {
+    func test38TriggeredCompletedAndExpiredFiltersCannotReviveRules() {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchEnvironment["GUPIAO_UI_TEST_ALERT_STATES"] = "1"
+        app.launch(); app.tabBars.buttons["更多"].tap(); containing("价格提醒", app).tap()
+        let filter = app.buttons["alert-state-filter"]; reveal(filter, app); filter.tap(); app.buttons["已触发"].tap()
+        XCTAssertTrue(app.staticTexts["已触发演示规则"].exists)
+        reveal(filter, app); filter.tap(); app.buttons["已结束"].tap()
+        XCTAssertTrue(app.staticTexts["已结束演示规则"].exists)
+        let completed = app.switches["启用已结束演示规则提醒"]; reveal(completed, app); XCTAssertFalse(completed.isEnabled)
+        let expired = app.switches["启用已到期演示规则提醒"]; reveal(expired, app); XCTAssertFalse(expired.isEnabled)
+        capture(app, "38-price-alerts--ui-completed-expired-disabled")
+    }
+    func test16CreateDuplicateCurrencyAndDeleteCancelConfirmation() {
+        let app = launch(); app.tabBars.buttons["模拟"].tap()
+        let create = app.buttons["新建模拟账户"]; reveal(create, app); create.tap()
+        let name = app.textFields["账户名称"]; name.tap(); name.typeText("独立测试港币户\n")
+        let confirm = app.buttons["确认创建"]; reveal(confirm, app); confirm.tap()
+        let entry = containing("独立测试港币户", app); reveal(entry, app); entry.tap()
+        let review = app.buttons["市场币种与安全核对"]; reveal(review, app); review.tap()
+        app.buttons["account-market-picker"].tap(); app.buttons["港股 · HKD"].tap()
+        let currency = app.buttons["确认市场币种（不解除数据异常）"]; reveal(currency, app); currency.tap()
+        let confirmedHash = app.staticTexts["test-disk-hash"].label
+        app.buttons["account-market-picker"].tap(); app.buttons["A股 · CNY"].tap(); reveal(currency, app); currency.tap()
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, confirmedHash, "Confirmed currency cannot be silently changed")
+        capture(app, "16-accounts--ui-hkd-confirmed")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let remove = app.buttons["删除此模拟账户"]; reveal(remove, app)
+        let hash = app.staticTexts["test-disk-hash"].label
+        remove.tap(); app.alerts.buttons["取消"].tap()
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        reveal(create, app); create.tap(); name.tap(); name.typeText("独立测试港币户\n"); reveal(confirm, app); confirm.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "未创建：名称为空、重名")).firstMatch.exists)
+        app.buttons["取消新建"].tap()
+        reveal(entry, app); entry.tap(); reveal(remove, app); remove.tap(); app.alerts.buttons["确认删除账户"].tap()
+        XCTAssertTrue(app.staticTexts["账户已不存在"].waitForExistence(timeout: 5))
+        capture(app, "16-accounts--ui-deleted")
+    }
+    func test38PauseFilterResumeDeleteCancelAndRestart() {
+        let app = launch(); app.tabBars.buttons["更多"].tap(); containing("价格提醒", app).tap()
+        let toggle = app.switches.firstMatch; reveal(toggle, app); toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        let filter = app.buttons["alert-state-filter"]; reveal(filter, app); filter.tap(); app.buttons["暂停"].tap()
+        reveal(toggle, app); XCTAssertEqual(toggle.value as? String, "0")
+        toggle.tap(); reveal(filter, app); filter.tap(); app.buttons["全部"].tap()
+        let remove = app.buttons["删除"].firstMatch; reveal(remove, app)
+        let hash = app.staticTexts["test-disk-hash"].label
+        remove.tap(); app.alerts.buttons["取消"].tap()
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        app.terminate(); app.launch(); app.tabBars.buttons["更多"].tap(); containing("价格提醒", app).tap()
+        XCTAssertEqual(app.switches.count, 1); XCTAssertEqual(app.switches.firstMatch.value as? String, "1")
+        reveal(remove, app); remove.tap(); app.alerts.buttons["确认删除提醒"].tap()
+        XCTAssertTrue(app.staticTexts["还没有价格提醒"].waitForExistence(timeout: 5))
+        capture(app, "38-price-alerts--ui-deleted-confirmed")
+    }
+    func test12UserLotConfirmModifyRevokeCancelAndRestart() {
+        let app = launch(research: true)
+        func openLot() {
+            app.tabBars.buttons["自选"].tap(); app.buttons["港股"].tap()
+            containing("演示AH配对H股", app).tap()
+            let lot = app.buttons["每手确认"]; reveal(lot, app); lot.tap()
+        }
+        openLot()
+        XCTAssertTrue(app.staticTexts["每手尚未确认，相关模拟暂停"].exists)
+        let field = app.textFields["每手股数（股）"]; reveal(field, app); field.tap(); field.typeText("200"); app.buttons["完成输入"].tap()
+        let confirm = app.buttons["确认每手股数"]; reveal(confirm, app); confirm.tap()
+        XCTAssertTrue(app.staticTexts["用户确认，不等于官方核实"].exists)
+        field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "500"); app.buttons["完成输入"].tap(); confirm.tap()
+        let revoke = app.buttons["撤销已有确认"]; reveal(revoke, app)
+        let hash = app.staticTexts["test-disk-hash"].label
+        revoke.tap(); app.alerts.buttons["取消"].tap(); XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        app.terminate(); app.launch(); openLot()
+        XCTAssertTrue(app.staticTexts["已确认每手500股"].exists)
+        reveal(revoke, app); revoke.tap(); app.alerts.buttons["确认撤销"].tap()
+        app.terminate(); app.launch(); openLot()
+        XCTAssertTrue(app.staticTexts["每手尚未确认，相关模拟暂停"].exists)
+        capture(app, "12-board-lot--ui-revoked-restarted")
+    }
     override func setUp() { super.setUp(); continueAfterFailure = false }
     private func launch(research: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()

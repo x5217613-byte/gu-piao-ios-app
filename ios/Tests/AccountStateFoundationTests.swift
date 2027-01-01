@@ -2,6 +2,43 @@ import XCTest
 @testable import GuPiao
 
 final class AccountStateFoundationTests: XCTestCase {
+    @MainActor
+    func testAccountDuplicateCurrencyLockAndLotRevocationPersist() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = UserDefaults(suiteName: "test.settings.\(UUID())")!
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("state.json")
+        let vm = AppViewModel(stateURL: url, defaults: defaults, allowsNetwork: false)
+        XCTAssertTrue(vm.createAccount(name: "Unique HK"))
+        let id = try XCTUnwrap(vm.accounts.last?.id)
+        XCTAssertFalse(vm.createAccount(name: " unique hk "))
+        XCTAssertTrue(vm.confirmAccount(id, market: .hk))
+        let before = try Data(contentsOf: url)
+        XCTAssertFalse(vm.confirmAccount(id, market: .a))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        let stock = StockRef(code: "02318", name: "test", market: .hk)
+        XCTAssertNotNil(vm.lotPauseReason(for: stock))
+        _ = vm.confirmLotSize(stock: stock, shares: 200)
+        XCTAssertEqual(vm.confirmedLotSize(for: stock), 200)
+        _ = vm.confirmLotSize(stock: stock, shares: nil)
+        XCTAssertNotNil(vm.lotPauseReason(for: stock))
+        let restarted = AppViewModel(stateURL: url, defaults: defaults, allowsNetwork: false)
+        XCTAssertNil(restarted.confirmedLotSize(for: stock))
+        XCTAssertEqual(restarted.accountSafety[id]?.currency, "HKD")
+        let backup = restarted.makeBackup(theme: "light")
+        XCTAssertNil(backup.hkLotSizes?[stock.id])
+        let expired = PriceAlert(code: "510300", name: "expired", direction: "高于", targetPrice: 10, enabled: false, armed: false, expiresAt: Date().addingTimeInterval(-60))
+        let completed = PriceAlert(code: "510300", name: "completed", direction: "高于", targetPrice: 10, enabled: false, armed: false, triggerCount: 1, repeatMode: "once")
+        XCTAssertTrue(restarted.commitLedger { $0.priceAlerts = [expired, completed] })
+        let rulesBefore = try Data(contentsOf: url)
+        XCTAssertFalse(restarted.setPriceAlertEnabled(expired.id, enabled: true))
+        XCTAssertFalse(restarted.setPriceAlertEnabled(completed.id, enabled: true))
+        XCTAssertEqual(try Data(contentsOf: url), rulesBefore)
+        for rule in [expired, completed] {
+            let evaluated = PriceAlertEngine.evaluate(alert: rule, price: 1, freshAndTrusted: false)
+            XCTAssertFalse(evaluated.triggered); XCTAssertFalse(evaluated.alert.armed)
+        }
+    }
     func testLegacyPreviewPreservesLedgerAndBlocksTrading() throws {
         let account = PaperAccount(name: "isolated", cash: 40000, principal: 100000,
             positions: [Position(code: "510300", name: "fixture", shares: 1000, cost: 60)])

@@ -198,7 +198,8 @@ struct AccountSafetyReviewView: View {
             Picker("市场币种", selection: $market) {
                 Text("A股 · CNY").tag(StockMarket.a)
                 Text("港股 · HKD").tag(StockMarket.hk)
-            }
+            }.accessibilityIdentifier("account-market-picker")
+            if vm.accountSafety[accountID]?.migration == .confirmed { Text("已确认账户不能在设置中改币或换汇；选不同币种会拒绝，原账及暂停保留。") }
             Text(vm.accountSafety[accountID]?.pauseReason ?? "无已记录暂停原因")
             Text("绩效待建立基线；持仓校准前后区间不可直接比较，不将估值变化视为策略收益。")
             Button("导入记账持仓校准") { showAdjustment = true }
@@ -207,6 +208,7 @@ struct AccountSafetyReviewView: View {
             Button("确认市场币种（不解除数据异常）") { _ = vm.confirmAccount(accountID, market: market) }
             if let error = vm.ledgerError { Text(error) }
         }.navigationTitle("账户核对")
+            .onAppear { market = vm.accountSafety[accountID]?.market ?? .a }
             .sheet(isPresented: $showAdjustment) { AccountAdjustmentView(accountID: accountID) }
     }
 }

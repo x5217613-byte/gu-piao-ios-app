@@ -67,7 +67,8 @@ struct ThemePickerView: View {
             Text("预览草稿：\(draftAppearance.title) · \(draftAccent.title)色，保存前不改变已保存设置。").accessibilityIdentifier("theme-draft")
             HStack { Text("上涨 +1.00%").foregroundStyle(.red); Text("下跌 −1.00%").foregroundStyle(.green) }
             Button("保存设置") {
-                if vm.commitLedger({ state in state.appearance = draftAppearance.rawValue; state.accent = draftAccent.rawValue }) { message = "主题设置已保存" }
+                let saved = vm.commitLedger { state in state.appearance = draftAppearance.rawValue; state.accent = draftAccent.rawValue }
+                if saved { message = "主题设置已保存" }
             }.buttonStyle(PrimaryPageButtonStyle())
             Button("取消预览，保留已保存主题") { resetDraft(); message = "预览已取消，已保存主题未改变" }.frame(minHeight: 48)
             Text("已保存：\(AppAppearance(rawValue: appearance)?.title ?? "浅色") · \(AppAccent(rawValue: accent)?.title ?? "蓝")色").accessibilityIdentifier("theme-saved")

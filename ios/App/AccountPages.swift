@@ -4,6 +4,7 @@ struct AccountListPage: View {
     @EnvironmentObject var vm: AppViewModel
     @State private var showCreate = false
     @State private var name = ""
+    @State private var createMessage = ""
     var body: some View {
         NavigationStack {
             AppPage(title: "模拟账户") {
@@ -30,10 +31,15 @@ struct AccountListPage: View {
                     SpaceCard {
                         TextField("账户名称", text: $name)
                         Text("10万虚拟本金；创建后仍需核对市场币种，不自动成交。").font(.caption).foregroundStyle(.secondary)
-                        Button("确认创建") { vm.createAccount(name: name.trimmingCharacters(in: .whitespaces)); showCreate = false; name = "" }
+                        Button("确认创建") {
+                            if vm.createAccount(name: name) { showCreate = false; name = ""; createMessage = "账户已创建，请核对市场币种" }
+                            else { createMessage = "未创建：名称为空、重名或账本无法保存；原账户保留" }
+                        }
                             .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || vm.ledger == nil).frame(minHeight: 48)
+                        Button("取消新建") { showCreate = false; name = "" }
                     }
                 }
+                if !createMessage.isEmpty { Text(createMessage) }
             }
         }
     }
@@ -43,6 +49,7 @@ struct AccountDetailPage: View {
     @EnvironmentObject var vm: AppViewModel
     let context: AccountPageContext
     @State private var showAdjustment = false
+    @State private var deleteConfirmation = false
     var body: some View {
         AppPage(title: "账户详情") {
             if let account = vm.accounts.first(where: { $0.id == context.accountID }) {
@@ -79,9 +86,14 @@ struct AccountDetailPage: View {
                     NavigationLink { AccountRiskReportView(accountID: account.id) } label: { CompactMenuRow(icon: "shield", title: "查看报告", subtitle: "含现金分母的账户风险") }
                 }.buttonStyle(.plain)
                 NavigationLink("手动模拟买卖") { ManualTradingPage(context: context) }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
+                Button("删除此模拟账户", role: .destructive) { deleteConfirmation = true }.frame(minHeight: 48)
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表，不创建替代账户。") }
         }
         .sheet(isPresented: $showAdjustment) { AccountAdjustmentView(accountID: context.accountID) }
+        .alert("确认删除此模拟账户？", isPresented: $deleteConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("确认删除账户", role: .destructive) { vm.deleteAccount(context.accountID) }
+        } message: { Text("删除该账户及其持仓流水；已知安全边界归档保留，恢复不得绕过暂停。请先备份。") }
     }
 }
 

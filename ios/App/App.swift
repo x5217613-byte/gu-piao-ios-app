@@ -42,6 +42,12 @@ struct GuPiaoApp: App {
                     state.watchlist = UIEvidenceFixtures.research ? [UIEvidenceFixtures.aStock, UIEvidenceFixtures.hStock] : [stock]
                     if env["GUPIAO_UI_TEST_EMPTY_WATCH"] == "1" { state.watchlist = [] }
                     state.priceAlerts = [PriceAlert(code: stock.code, name: stock.name, direction: "高于", targetPrice: 11)]
+                    if env["GUPIAO_UI_TEST_ALERT_STATES"] == "1" {
+                        state.priceAlerts += [
+                            PriceAlert(code: "600000", name: "已触发演示规则", direction: "高于", targetPrice: 10, armed: false, triggerCount: 1),
+                            PriceAlert(code: "600001", name: "已结束演示规则", direction: "高于", targetPrice: 10, enabled: false, armed: false, triggerCount: 1, repeatMode: "once"),
+                            PriceAlert(code: "600002", name: "已到期演示规则", direction: "高于", targetPrice: 10, enabled: false, armed: false, expiresAt: Date().addingTimeInterval(-60))]
+                    }
                     do {
                         var account = PaperAccount(name: "测试夹具账户", cash: 40000, principal: 100000)
                         if UIEvidenceFixtures.shares { UIEvidenceFixtures.seedTrade(&account) }
@@ -352,6 +358,7 @@ final class AppViewModel: ObservableObject {
                   account.positions.allSatisfy({ $0.market == market }),
                   account.trades.allSatisfy({ ($0.market == nil || $0.market == market) && StockCodeParser.isValid(code: $0.code, market: market) }) else { throw StateError.invalid }
             var safety = state.safety[id] ?? AccountSafetyState()
+            guard safety.migration != .confirmed || safety.market == market else { throw StateError.invalid }
             safety.market = market; safety.currency = market.currencyCode
             safety.migration = .confirmed
             safety.baselineAt = safety.baselineAt ?? Date()
@@ -360,9 +367,12 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func createAccount(name: String) {
-        _ = commitLedger { state in
-            let account = PaperAccount(name: name, cash: 100000, principal: 100000)
+    @discardableResult
+    func createAccount(name: String) -> Bool {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return commitLedger { state in
+            guard !clean.isEmpty, !state.accounts.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(clean) == .orderedSame }) else { throw StateError.invalid }
+            let account = PaperAccount(name: clean, cash: 100000, principal: 100000)
             state.accounts.append(account)
             state.safety[account.id] = AccountSafetyState(baselineAt: Date())
         }
@@ -438,6 +448,7 @@ final class AppViewModel: ObservableObject {
     func setPriceAlertEnabled(_ id: UUID, enabled: Bool) -> Bool {
         commitLedger { state in
             guard let index = state.priceAlerts.firstIndex(where: { $0.id == id }),
+                  !(enabled && state.priceAlerts[index].expiresAt.map { $0 <= Date() } == true),
                   !(enabled && state.priceAlerts[index].repeatMode == "once" && state.priceAlerts[index].triggerCount > 0) else {
                 throw StateError.invalid
             }

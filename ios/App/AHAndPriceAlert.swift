@@ -291,15 +291,23 @@ struct AHPairLibraryPage: View {
 struct PriceAlertsCard: View {
     @EnvironmentObject var vm: AppViewModel
     var stock: StockRef? = nil
+    @State private var filter = "全部"
+    @State private var deleting: UUID?
     private var mine: [PriceAlert] {
         guard let stock else { return vm.priceAlerts }
         return vm.priceAlerts.filter { $0.stockId == stock.id }
     }
+    private func status(_ alert: PriceAlert) -> String {
+        if alert.expiresAt.map({ $0 <= Date() }) == true || (alert.repeatMode == "once" && alert.triggerCount > 0) { return "已结束" }
+        if alert.triggerCount > 0 && !alert.armed { return "已触发" }
+        return alert.enabled ? "生效" : "暂停"
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Picker("提醒状态筛选", selection: $filter) { ForEach(["全部", "生效", "暂停", "已触发", "已结束"], id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu).accessibilityIdentifier("alert-state-filter")
             Text("最近检查：\(DataFreshness.timeText(vm.priceAlertLastCheckedAt)) · 仅前台检查").font(.caption).foregroundStyle(.secondary)
             if mine.isEmpty { DataStateView(state: .empty, title: "还没有价格提醒", detail: "选择明确市场和代码的标的后创建。") }
-            ForEach(mine) { alert in
+            ForEach(mine.filter { filter == "全部" || status($0) == filter }) { alert in
                 SpaceCard(compact: true) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
@@ -309,7 +317,7 @@ struct PriceAlertsCard: View {
                         Spacer()
                         Toggle("启用\(alert.name)提醒", isOn: Binding(get: { alert.enabled }, set: { on in
                             _ = vm.setPriceAlertEnabled(alert.id, enabled: on)
-                        })).labelsHidden().disabled(alert.repeatMode == "once" && alert.triggerCount > 0)
+                        })).labelsHidden().disabled((alert.repeatMode == "once" && alert.triggerCount > 0) || alert.expiresAt.map { $0 <= Date() } == true)
                     }
                     Text(alert.repeatMode == "once" && alert.triggerCount > 0 ? "一次提醒已完成" : alert.enabled ? "规则已开启" : "规则已关闭").font(.subheadline.weight(.semibold))
                     Text(alert.stateNote ?? (alert.enabled ? (alert.armed ? "等待有效行情检查" : "已触发，等待有效数据回到阈值另一侧") : "开启后才检查行情"))
@@ -318,12 +326,20 @@ struct PriceAlertsCard: View {
                     HStack {
                         NavigationLink("编辑") { PriceAlertCreationPage(stock: StockRef(code: alert.code, name: alert.name, market: alert.market), editing: alert) }
                         Spacer()
-                        Button("删除", role: .destructive) { _ = vm.commitLedger { $0.priceAlerts.removeAll { $0.id == alert.id } } }
+                        Button("删除", role: .destructive) { deleting = alert.id }
                     }.frame(minHeight: 44)
                 }
             }
+            if !mine.isEmpty && mine.filter({ filter == "全部" || status($0) == filter }).isEmpty { Text("此筛选没有提醒，不生成示例规则") }
             if let stock { NavigationLink("创建价格提醒") { PriceAlertCreationPage(stock: stock) }.buttonStyle(PrimaryPageButtonStyle()) }
             DisclosureGroup("检查与重复规则") { Text(PriceAlertEngine.foregroundNote + "过期、冲突、时间未知或条件数据缺失时不触发，也不重新布防。重复提醒须回到阈值另一侧；一次提醒触发后结束。") .font(.caption).foregroundStyle(.secondary) }
         }
+        .alert("删除此价格提醒？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("取消", role: .cancel) { deleting = nil }
+            Button("确认删除提醒", role: .destructive) {
+                if let id = deleting { _ = vm.commitLedger { $0.priceAlerts.removeAll { $0.id == id } } }
+                deleting = nil
+            }
+        } message: { Text("仅删除所选规则，不更改账户账目；取消保留原规则。") }
     }
 }

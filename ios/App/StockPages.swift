@@ -218,6 +218,8 @@ struct BoardLotPage: View {
     let context: StockPageContext
     @State private var shares = ""
     @State private var message = ""
+    @State private var revokeConfirmation = false
+    @FocusState private var editingLot: Bool
     var body: some View {
         AppPage(title: "港股每手确认") {
             Text(context.stock.name).font(.title2.weight(.semibold))
@@ -228,17 +230,22 @@ struct BoardLotPage: View {
                     Label(vm.confirmedLotSize(for: context.stock).map { "已确认每手\($0)股" } ?? "每手尚未确认，相关模拟暂停", systemImage: "exclamationmark.circle").font(.headline)
                     Text(lot?.source == .officialVerified ? "官方核实来源" : lot?.source == .userConfirmed ? "用户确认，不等于官方核实" : "来源尚未核实")
                     Text("确认时间：\(DataFreshness.timeText(lot?.confirmedAt ?? lot?.verifiedAt))").font(.caption)
-                    TextField("每手股数（股）", text: $shares).keyboardType(.numberPad).textFieldStyle(.roundedBorder).frame(minHeight: 48)
+                    TextField("每手股数（股）", text: $shares).keyboardType(.numberPad).focused($editingLot).textFieldStyle(.roundedBorder).frame(minHeight: 48)
                     Button("确认每手股数") {
                         guard let value = Int(shares), value > 0 else { message = "请填写有效股数；空值不等于撤销"; return }
                         message = vm.confirmLotSize(stock: context.stock, shares: value)
                     }.buttonStyle(PrimaryPageButtonStyle()).disabled(Int(shares).map { $0 > 0 } != true)
-                    if vm.confirmedLotSize(for: context.stock) != nil { Button("撤销已有确认", role: .destructive) { message = vm.confirmLotSize(stock: context.stock, shares: nil) }.frame(minHeight: 48) }
+                    if vm.confirmedLotSize(for: context.stock) != nil { Button("撤销已有确认", role: .destructive) { revokeConfirmation = true }.frame(minHeight: 48) }
                 }
                 Text("不默认100股；\(HKLotAutoVerify.notConnectedNote)").font(.caption).foregroundStyle(.secondary)
             }
             Text(message)
         }
+        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成输入") { editingLot = false } } }
+        .alert("撤销用户每手确认？", isPresented: $revokeConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("确认撤销", role: .destructive) { message = vm.confirmLotSize(stock: context.stock, shares: nil) }
+        } message: { Text("不改原持仓和现金；所有依赖已确认每手的成交与回测重新阻断，不默认100股。") }
     }
 }
 
