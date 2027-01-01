@@ -12,7 +12,15 @@ final class TransactionInteractionTests: XCTestCase {
         for _ in 0..<8 { if element.isHittable { return }; app.swipeUp() }
         XCTAssertTrue(element.isHittable)
     }
-    private func top(_ app: XCUIApplication) { for _ in 0..<6 { app.swipeDown() } }
+    private func scrollBack(to element: XCUIElement, in app: XCUIApplication) {
+        // Stop as soon as the target is reachable. Repeated app-wide swipes at
+        // the top dismiss a production sheet instead of scrolling its content.
+        for _ in 0..<8 {
+            if element.isHittable { return }
+            app.scrollViews.firstMatch.swipeDown()
+        }
+        XCTAssertTrue(element.isHittable)
+    }
     private func enable(_ control: XCUIElement, _ app: XCUIApplication) {
         reveal(control, app)
         if control.value as? String != "1" { control.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
@@ -57,10 +65,11 @@ final class TransactionInteractionTests: XCTestCase {
         let revision = number(app, "test-ledger-revision"), requests = number(app, "test-request-count")
         let disk = app.staticTexts["test-disk-hash"].label
         importPreview(app)
-        top(app); app.buttons["confirm-fail-next-write"].tap()
+        let failWrite = app.buttons["confirm-fail-next-write"]
+        scrollBack(to: failWrite, in: app); failWrite.tap()
         let confirm = app.buttons["确认导入到模拟账户"]; reveal(confirm, app); confirm.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "未写入，账目已保留")).firstMatch.waitForExistence(timeout: 5))
-        top(app)
+        scrollBack(to: failWrite, in: app)
         XCTAssertEqual(app.staticTexts["confirm-disk-hash"].label, disk, "Injected writer failure must leave original file byte-for-byte unchanged")
         XCTAssertEqual(app.staticTexts["confirm-position-state"].label, "positions=")
         XCTAssertEqual(number(app, "confirm-request-count"), requests)
@@ -97,10 +106,11 @@ final class TransactionInteractionTests: XCTestCase {
         XCTAssertFalse(confirm.isEnabled)
         enable(app.switches.firstMatch, app); XCTAssertTrue(confirm.isEnabled)
         let beforeRestore = app.staticTexts["confirm-disk-hash"].label
-        top(app); app.buttons["confirm-fail-next-write"].tap()
+        let failWrite = app.buttons["confirm-fail-next-write"]
+        scrollBack(to: failWrite, in: app); failWrite.tap()
         reveal(confirm, app); confirm.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "未写入，账目已保留")).firstMatch.waitForExistence(timeout: 5))
-        top(app)
+        scrollBack(to: failWrite, in: app)
         XCTAssertEqual(app.staticTexts["confirm-disk-hash"].label, beforeRestore, "Failed replace must preserve the original file bytes")
         XCTAssertEqual(app.staticTexts["confirm-position-state"].label, "positions=510300:100:9.0")
         XCTAssertEqual(number(app, "confirm-request-count"), requests)
@@ -128,14 +138,15 @@ final class TransactionInteractionTests: XCTestCase {
         let app = launch()
         let revision = number(app, "test-ledger-revision")
         restorePreview(app)
-        top(app); app.buttons["confirm-external-commit"].tap()
+        let externalCommit = app.buttons["confirm-external-commit"]
+        scrollBack(to: externalCommit, in: app); externalCommit.tap()
         XCTAssertEqual(app.staticTexts["confirm-control-result"].label, "独立会话已提交")
         let externalDisk = app.staticTexts["confirm-disk-hash"].label
         let confirm = app.buttons["确认按所选方式恢复"]; reveal(confirm, app)
         enable(app.switches.firstMatch, app)
         XCTAssertTrue(confirm.isEnabled, "The stale view must reach the production CAS boundary")
         confirm.tap()
-        top(app)
+        scrollBack(to: externalCommit, in: app)
         XCTAssertEqual(app.staticTexts["confirm-disk-hash"].label, externalDisk, "Rejected restore must preserve the external commit exactly")
         capture(app, "41-restore--ui-cas-rejected")
         app.terminate(); app.launch()

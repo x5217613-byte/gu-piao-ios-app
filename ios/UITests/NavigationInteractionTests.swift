@@ -39,6 +39,12 @@ final class NavigationInteractionTests: XCTestCase {
         capture(app, "25-news-hub--ui-large-bottom")
         for id in ["flash", "analysis", "weekly"] {
             let link = app.buttons["news-\(id)"]
+            // The first destination is above the just-captured bottom row.
+            // Scroll back within the actual page before checking reachability.
+            for _ in 0..<8 {
+                if link.isHittable { break }
+                app.scrollViews.firstMatch.swipeDown()
+            }
             reveal(link, in: app); link.tap()
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
