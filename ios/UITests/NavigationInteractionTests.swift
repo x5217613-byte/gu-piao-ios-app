@@ -2,8 +2,18 @@ import XCTest
 
 final class NavigationInteractionTests: XCTestCase {
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<6 where !element.isHittable { app.swipeUp() }
+        for _ in 0..<6 {
+            if element.isHittable { return }
+            app.swipeUp()
+        }
         XCTAssertTrue(element.isHittable)
+    }
+    private func enable(_ control: XCUIElement, in app: XCUIApplication) {
+        reveal(control, in: app)
+        if control.value as? String != "1" {
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
+        XCTAssertEqual(control.value as? String, "1", "The actual switch must be on before preview or confirmation")
     }
     private func capture(_ app: XCUIApplication, _ name: String) {
         let shot = app.screenshot()
@@ -69,16 +79,18 @@ final class NavigationInteractionTests: XCTestCase {
         app.buttons["完成输入"].tap()
         let review = app.buttons["下一步：逐只核对"]; reveal(review, in: app); review.tap()
         let reviewed = app.switches["已核对市场、代码、股数、成本和处理方式"]
-        reveal(reviewed, in: app); reviewed.tap()
+        enable(reviewed, in: app)
         let cash = app.buttons["adjustment-cash-choice"]; reveal(cash, in: app); cash.tap()
         app.buttons["保留现有现金"].tap()
         let preview = app.buttons["下一步：确认预览"]; reveal(preview, in: app)
-        XCTAssertTrue(preview.isEnabled); preview.tap()
+        XCTAssertTrue(preview.isEnabled)
+        guard preview.isEnabled else { capture(app, "22-import-review--ui-blocked"); return }
+        preview.tap()
         let cancel = app.buttons["返回修改/取消"]; reveal(cancel, in: app)
         capture(app, "23-import-confirm--ui-cancel")
         cancel.tap()
         XCTAssertTrue(app.buttons["下一步：确认预览"].waitForExistence(timeout: 3))
-        app.navigationBars.buttons["导入来源"].firstMatch.tap()
+        app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS %@", "选择资料")).firstMatch.tap()
         app.buttons["取消导入"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 3))
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "All import previews and cancellation must perform zero commits")
@@ -100,7 +112,7 @@ final class NavigationInteractionTests: XCTestCase {
         app.buttons["覆盖"].tap()
         let confirm = app.buttons["确认按所选方式恢复"]; reveal(confirm, in: app)
         XCTAssertFalse(confirm.isEnabled)
-        let acknowledgement = app.switches.firstMatch; reveal(acknowledgement, in: app); acknowledgement.tap()
+        let acknowledgement = app.switches.firstMatch; enable(acknowledgement, in: app)
         XCTAssertTrue(confirm.isEnabled)
         let cancel = app.buttons["取消，保留当前数据"]; reveal(cancel, in: app)
         capture(app, "41-restore-preview--ui-confirm-cancel")
@@ -153,7 +165,7 @@ final class NavigationInteractionTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "消息面")).firstMatch.tap()
         for id in ["announcements", "sentiment", "sectors", "billboard", "calendar", "international", "flash", "analysis", "weekly"] {
             let link = app.buttons["news-\(id)"]
-            for _ in 0..<5 where !link.isHittable { app.swipeUp() }
+            reveal(link, in: app)
             XCTAssertTrue(link.exists, "Missing production destination \(id)")
             guard link.exists else { continue }
             link.tap()
