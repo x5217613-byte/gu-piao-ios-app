@@ -56,11 +56,55 @@ final class NavigationInteractionTests: XCTestCase {
 
     func testLargeNewsBottomAndLastThreeDestinationsClearNavigationAndTabBar() {
         let app = XCUIApplication(); app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchEnvironment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] = "1"
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"]
         app.launch(); app.tabBars.buttons["更多"].tap()
+        let hash = app.staticTexts["test-disk-hash"].label
+        let revision = app.staticTexts["test-ledger-revision"].label
+        XCTAssertFalse(hash.isEmpty)
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "消息面")).firstMatch.tap()
         let last = app.buttons["news-weekly"]; assertAboveTab(last, in: app)
+        // This is the last menu card, not the end of the ScrollView: the CTA follows it.
+        capture(app, "25-news-hub--ui-large-last-card")
+        let latest = app.buttons["查看最新消息"]
+        XCTAssertTrue(latest.exists)
+        let scroll = app.scrollViews.firstMatch
+        var stationary = 0
+        for attempt in 0..<12 {
+            let before = latest.frame
+            let top = app.navigationBars.firstMatch.frame.maxY
+            let bottom = app.tabBars.firstMatch.frame.minY
+            let viewport = scroll.frame.intersection(CGRect(x: 0, y: top, width: app.frame.width, height: bottom - top))
+            XCTAssertGreaterThan(viewport.height, 0)
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: viewport.midX, dy: viewport.maxY - 20)).press(forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: viewport.midX, dy: viewport.minY + 20)))
+            let after = latest.frame
+            print("NEWS_FINAL_CTA_SCROLL attempt=\(attempt) before=\(before) after=\(after) viewport=\(viewport)")
+            stationary = abs(after.minY - before.minY) < 0.5 ? stationary + 1 : 0
+            if stationary == 2 { break }
+        }
+        XCTAssertEqual(stationary, 2, "Two unchanged measured frames after upward drags must establish the actual scroll end")
+        func assertFinalCTA() {
+            XCTAssertTrue(latest.isHittable)
+            XCTAssertGreaterThanOrEqual(latest.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(latest.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(latest.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+            XCTAssertLessThanOrEqual(latest.frame.maxY, app.tabBars.firstMatch.frame.minY)
+            print("NEWS_FINAL_CTA_GEOMETRY frame=\(latest.frame) tab=\(app.tabBars.firstMatch.frame) scroll=\(scroll.frame)")
+        }
+        assertFinalCTA()
         capture(app, "25-news-hub--ui-large-bottom")
+        latest.tap()
+        XCTAssertTrue(app.navigationBars["财经快讯"].waitForExistence(timeout: 3))
+        capture(app, "25-news-latest--ui-large-destination")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["消息面"].waitForExistence(timeout: 3))
+        assertAboveTab(latest, in: app); assertFinalCTA()
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
+        capture(app, "25-news-latest--ui-large-return-unchanged")
         for (id, title) in [("flash", "财经快讯"), ("analysis", "分析结论"), ("weekly", "复盘周报")] {
             let link = app.buttons["news-\(id)"]
             positionNewsRow(link, id: id, in: app)
@@ -68,6 +112,8 @@ final class NavigationInteractionTests: XCTestCase {
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 3))
             capture(app, "25-news-\(id)--ui-large-destination")
             app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+            XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
         }
     }
 
