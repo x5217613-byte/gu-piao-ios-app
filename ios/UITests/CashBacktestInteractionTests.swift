@@ -3,10 +3,20 @@ import XCTest
 final class CashBacktestInteractionTests: XCTestCase {
     override func setUp() { super.setUp(); continueAfterFailure = false }
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<10 {
+        XCTAssertTrue(element.exists)
+        for _ in 0..<16 {
             if element.isHittable { return }
-            app.scrollViews.firstMatch.swipeUp()
+            let scroll = app.scrollViews.firstMatch
+            let area = scroll.frame
+            let delta = max(-area.height * 0.25, min(area.height * 0.25, area.midY - element.frame.midY))
+            print("CASH_FIELD_POSITION \(element.identifier) frame=\(element.frame) viewport=\(area)")
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: area.midX, dy: area.midY)).press(forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: area.midX, dy: area.midY + delta)))
         }
+        let hierarchy = XCTAttachment(string: app.debugDescription); hierarchy.name = "cash-unreachable-hierarchy"
+        hierarchy.lifetime = .keepAlways; add(hierarchy)
+        capture(app, "13-backtest-config--ui-unreachable-field")
         XCTAssertTrue(element.isHittable)
     }
     private func replace(_ field: XCUIElement, with value: String, in app: XCUIApplication) {
