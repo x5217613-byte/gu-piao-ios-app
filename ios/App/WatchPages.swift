@@ -141,6 +141,12 @@ struct PriceAlertCreationPage: View {
     @State private var target = ""
     @State private var repeatMode = "once"
     @State private var message = ""
+    init(stock: StockRef, condition: String = "price", target: String = "", repeatMode: String = "once") {
+        self.stock = stock
+        _condition = State(initialValue: condition)
+        _target = State(initialValue: target)
+        _repeatMode = State(initialValue: repeatMode)
+    }
     private var rule: PriceAlert? {
         guard let value = Double(target.trimmingCharacters(in: .whitespaces)), value.isFinite else { return nil }
         let candidate = PriceAlert(code: stock.code, name: stock.name, market: stock.market,

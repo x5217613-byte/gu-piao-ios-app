@@ -97,7 +97,9 @@ final class PageRenderingTests: XCTestCase {
             ("32-financial-flash", AnyView(FlashNewsView()), .more), ("33-analysis-summary", AnyView(AnalysisSummaryPage()), .more),
             ("34-weekly-review", AnyView(WeeklyReviewPage(accountID: id, now: now)), .more),
             ("36-portfolio-risk", AnyView(AccountRiskReportView(accountID: id)), .paper),
-            ("38-price-alerts", AnyView(GlobalPriceAlertsPage()), .more), ("39-price-alert-create", AnyView(PriceAlertCreationPage(stock: stock)), .more)
+            ("38-price-alerts", AnyView(GlobalPriceAlertsPage()), .more),
+            ("39-price-alert-create", AnyView(PriceAlertCreationPage(stock: stock, target: "11", repeatMode: "once")), .more),
+            ("39-price-alert-change-repeat", AnyView(PriceAlertCreationPage(stock: stock, condition: "change", target: "2", repeatMode: "repeat")), .more)
         ]
         let root = ProcessInfo.processInfo.environment["GUPIAO_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
             ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("RenderEvidence")
