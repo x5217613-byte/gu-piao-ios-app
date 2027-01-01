@@ -49,10 +49,15 @@ struct AccountDetailPage: View {
                     let value = vm.accountValue(account)
                     Text("总资产").font(.subheadline).foregroundStyle(.secondary)
                     Text(value.isFinite ? vm.accountMoney(value, account: account) : "待有效估值").font(.largeTitle.weight(.bold)).monospacedDigit()
-                    HStack {
-                        VStack(alignment: .leading) { Text("现金").font(.caption).foregroundStyle(.secondary); Text(vm.accountMoney(account.cash, account: account)).font(.headline) }
-                        Spacer()
-                        VStack(alignment: .leading) { Text("持仓市值").font(.caption).foregroundStyle(.secondary); Text(value.isFinite ? vm.accountMoney(value - account.cash, account: account) : "估值不足").font(.headline) }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 24) {
+                            balance("现金", vm.accountMoney(account.cash, account: account))
+                            balance("持仓市值", value.isFinite ? vm.accountMoney(value - account.cash, account: account) : "估值不足")
+                        }
+                        VStack(alignment: .leading, spacing: 16) {
+                            balance("现金", vm.accountMoney(account.cash, account: account))
+                            balance("持仓市值", value.isFinite ? vm.accountMoney(value - account.cash, account: account) : "估值不足")
+                        }
                     }
                     Text("本金 \(vm.accountMoney(account.principal, account: account))").font(.caption).foregroundStyle(.secondary)
                     Text("绩效待建立基线；校准前区间不可比").font(.caption).foregroundStyle(.secondary)
@@ -73,6 +78,13 @@ struct AccountDetailPage: View {
                 NavigationLink("手动模拟买卖") { ManualTradingPage(context: context) }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表，不创建替代账户。") }
         }
+    }
+}
+
+private func balance(_ title: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.caption).foregroundStyle(.secondary)
+        Text(value).font(.headline).monospacedDigit().fixedSize(horizontal: true, vertical: false)
     }
 }
 
