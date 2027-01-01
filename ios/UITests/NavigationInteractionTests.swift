@@ -202,7 +202,7 @@ final class NavigationInteractionTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "Restart must not seed or commit again")
         app.tabBars.buttons["更多"].tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "价格提醒")).firstMatch.tap()
-        XCTAssertEqual(app.buttons["编辑"].count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "编辑").count, 1)
         app.buttons["编辑"].firstMatch.tap()
         XCTAssertEqual(field.value as? String, "12.5")
         capture(app, "39-price-alert--ui-changed-restarted")
