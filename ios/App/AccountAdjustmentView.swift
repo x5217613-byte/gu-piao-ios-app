@@ -184,8 +184,9 @@ struct AccountAdjustmentConfirmPage: View {
                         let changed = account.positions.first { $0.id == row.position.id }
                         Text("\(row.position.code) · \(row.action == "skip" ? "跳过" : row.action == "merge" ? "合并" : "替换")")
                             .font(.headline)
-                        Text("\(old?.shares ?? 0)股 / 每股成本\(String(format: "%.3f", old?.cost ?? 0)) → \(changed?.shares ?? 0)股 / 每股成本\(String(format: "%.3f", changed?.cost ?? 0))")
-                            .font(.subheadline)
+                        LabeledContent("股数", value: "\(old?.shares ?? 0) → \(changed?.shares ?? 0)")
+                        LabeledContent("每股成本", value: "\(String(format: "%.3f", old?.cost ?? 0)) → \(String(format: "%.3f", changed?.cost ?? 0))")
+                            .font(.subheadline).monospacedDigit()
                         Divider()
                     }
                 }

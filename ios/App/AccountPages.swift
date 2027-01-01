@@ -14,6 +14,7 @@ struct AccountListPage: View {
                             IconRow(icon: "wallet.pass", title: account.name,
                                 sub: "\(vm.accountSafety[account.id]?.market?.displayName ?? "市场待核对") · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")")
                             let value = vm.accountValue(account)
+                            Text("总资产").font(.caption).foregroundStyle(.secondary)
                             Text(value.isFinite ? vm.accountMoney(value, account: account) : "待有效估值").font(.largeTitle.weight(.semibold)).monospacedDigit()
                             Text("现金 \(vm.accountMoney(account.cash, account: account)) · \(account.positions.count)只持仓").font(.subheadline).foregroundStyle(.secondary)
                             if let pause = vm.accountSafety[account.id]?.pauseReason { Label(pause, systemImage: "exclamationmark.circle").font(.caption) }
