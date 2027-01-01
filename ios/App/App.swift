@@ -350,13 +350,13 @@ final class AppViewModel: ObservableObject {
                 nextAlerts[i] = alert; changed = true; continue
             }
             let result = PriceAlertEngine.evaluate(
-                alert: alert, price: q.price, freshAndTrusted: true)
+                alert: alert, price: q.price, freshAndTrusted: true, changePct: q.changeKnown ? q.changePct : nil)
             alert = result.alert
             alert.lastCheckedAt = now
-            alert.stateNote = PriceAlertEngine.stateNote(alert: alert, price: q.price)
+            alert.stateNote = PriceAlertEngine.stateNote(alert: alert, price: q.price, changePct: q.changeKnown ? q.changePct : nil)
             nextAlerts[i] = alert; changed = true
             if result.triggered {
-                let text = PriceAlertEngine.reminderText(alert: alert, price: q.price)
+                let text = PriceAlertEngine.reminderText(alert: alert, price: q.price, changePct: q.changeKnown ? q.changePct : nil)
                 let key = "price-alert:\(alert.id.uuidString):\(alert.triggerCount)"
                 let date = QuoteService.beijingDayString(format: "yyyy-MM-dd")
                 if ledger?.state.reminderDedupKeys.contains(key) != true && ReminderDedup.shouldAdd(existing: nextNotes, text: text, date: date, dedupKey: key) {
@@ -812,8 +812,7 @@ final class AppViewModel: ObservableObject {
         if let alerts = p.priceAlerts,
            alerts.contains(where: {
                !StockCodeParser.isValid(code: $0.code, market: $0.market)
-                   || $0.targetPrice <= 0
-                   || !["高于", "低于"].contains($0.direction)
+                   || !$0.validRule
            }) {
             return "这份备份价格提醒里有不合法的代码/目标价/方向，已拒绝导入"
         }

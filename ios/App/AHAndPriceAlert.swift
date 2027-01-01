@@ -115,16 +115,19 @@ enum PriceAlertEngine {
     /// 评估一次行情。freshAndTrusted=false（过期/冲突/时间未知/缓存）时
     /// 不触发也不重新布防，原样返回。返回更新后的提醒与是否本次触发。
     static func evaluate(alert: PriceAlert, price: Double,
-                         freshAndTrusted: Bool) -> (alert: PriceAlert, triggered: Bool) {
+                         freshAndTrusted: Bool, changePct: Double? = nil) -> (alert: PriceAlert, triggered: Bool) {
         var a = alert
-        guard a.enabled, freshAndTrusted, price > 0, a.targetPrice > 0 else {
+        if a.repeatMode == "once" && a.triggerCount > 0 { a.enabled = false; a.armed = false; return (a, false) }
+        guard a.enabled, a.validRule, freshAndTrusted, price.isFinite, price > 0 else {
             return (a, false)
         }
-        let crossed = a.direction == "高于" ? price >= a.targetPrice
-                                            : price <= a.targetPrice
+        guard let value = a.condition == "change" ? changePct : price,
+              value.isFinite, let threshold = a.condition == "change" ? a.targetChangePct : a.targetPrice else { return (a, false) }
+        let crossed = a.direction == "高于" ? value >= threshold : value <= threshold
         if a.armed && crossed {
             a.armed = false
             a.triggerCount += 1
+            if a.repeatMode == "once" { a.enabled = false }
             return (a, true)
         }
         // 已触发过：价格回到另一侧才重新布防，避免在提醒价附近反复刷屏
@@ -136,10 +139,12 @@ enum PriceAlertEngine {
 
     /// 失效/未触发三类原因分开说：数据异常暂停 / 规则到期 / 条件不再满足。
     /// 前两类在评估时写入 stateNote；这里处理行情正常时的第三类与布防状态。
-    static func stateNote(alert: PriceAlert, price: Double) -> String {
+    static func stateNote(alert: PriceAlert, price: Double, changePct: Double? = nil) -> String {
+        if alert.repeatMode == "once" && alert.triggerCount > 0 { return "一次提醒已完成，请新建规则才能再次提醒" }
         if !alert.enabled { return "已关闭" }
-        let crossed = alert.direction == "高于" ? price >= alert.targetPrice
-                                                : price <= alert.targetPrice
+        guard alert.validRule, let value = alert.condition == "change" ? changePct : price, value.isFinite,
+              let threshold = alert.condition == "change" ? alert.targetChangePct : alert.targetPrice else { return "数据异常暂停：条件所需数据缺失或规则无效" }
+        let crossed = alert.direction == "高于" ? value >= threshold : value <= threshold
         if alert.armed && crossed { return "已触发，进提醒中心" }
         if !alert.armed && crossed {
             return "条件不再满足布防要求：已触发过且价格还在提醒价另一侧外，回到另一侧才重新布防"
@@ -149,8 +154,9 @@ enum PriceAlertEngine {
     }
     static let foregroundNote = "价格提醒仅在App前台刷新/检查时触发（盘中前台约每分钟查一次，下拉刷新也会查）；App在后台或被关掉时可能不提醒，不保证即时送达。"
 
-    static func reminderText(alert: PriceAlert, price: Double) -> String {
-        "价格提醒：\(alert.name)（\(alert.displayCode)）现价 \(String(format: "%.3f", price))\(alert.market.currencyName)，已\(alert.direction)你设的 \(String(format: "%.3f", alert.targetPrice))\(alert.market.currencyName)。只是提醒，不作买卖建议。"
+    static func reminderText(alert: PriceAlert, price: Double, changePct: Double? = nil) -> String {
+        let observed = alert.condition == "change" ? "当日涨跌幅 \(changePct.map { String(format: "%+.2f%%", $0) } ?? "未知")" : "现价 \(String(format: "%.3f", price))\(alert.market.currencyName)"
+        return "价格提醒：\(alert.name)（\(alert.displayCode)）\(observed)，已\(alert.direction)阈值 \(alert.thresholdText)。只是提醒，不作买卖建议。"
     }
 }
 
@@ -238,95 +244,43 @@ struct AHPremiumCard: View {
 
 struct PriceAlertsCard: View {
     @EnvironmentObject var vm: AppViewModel
-    var stock: StockRef? = nil   // nil=全部提醒（提醒中心）
-    @State private var direction = "高于"
-    @State private var targetText = ""
-    @State private var msg = ""
-
+    var stock: StockRef? = nil
     private var mine: [PriceAlert] {
         guard let stock else { return vm.priceAlerts }
         return vm.priceAlerts.filter { $0.stockId == stock.id }
     }
-
     var body: some View {
-        SpaceCard {
-            CardTitle(title: "自定义价格提醒",
-                      sub: "仅App前台刷新/检查时触发，后台可能不提醒")
-            Text(PriceAlertEngine.foregroundNote)
-                .font(.caption).foregroundStyle(Color.warningGPT)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("最近检查：\(DataFreshness.timeText(vm.priceAlertLastCheckedAt ?? mine.compactMap(\.lastCheckedAt).max()))（没检查过显示未知）。没触发分三类：数据异常暂停（行情过期/冲突/没拉到，恢复后自动再查、不用重建）/ 规则到期（到设定到期时间自动结束）/ 条件不再满足（已触发过、价格没回到另一侧重新布防）。")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if mine.isEmpty {
-                Text(stock == nil
-                     ? "还没有价格提醒。去自选个股详情里设高于/低于提醒价。"
-                     : "还没设提醒。设一个高于/低于提醒价，到了进提醒中心。")
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("最近检查：\(DataFreshness.timeText(vm.priceAlertLastCheckedAt)) · 仅前台检查").font(.caption).foregroundStyle(.secondary)
+            if mine.isEmpty { DataStateView(state: .empty, title: "还没有价格提醒", detail: "选择明确市场和代码的标的后创建。") }
             ForEach(mine) { alert in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(alert.name)（\(alert.displayCode)）\(alert.direction) \(String(format: "%.3f", alert.targetPrice))\(alert.market.currencyName)")
-                            .font(.subheadline.weight(.semibold))
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(alert.stateNote ?? (alert.enabled
-                             ? (alert.armed ? "布防中" : "条件不再满足布防要求：已触发过，价格回到另一侧后重新布防")
-                             : "已关闭"))
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("最近检查：\(DataFreshness.timeText(alert.lastCheckedAt))\(alert.expiresAt.map { " · 到期 \(DataFreshness.timeText($0))" } ?? "")")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Toggle("", isOn: Binding(
-                        get: { alert.enabled },
-                        set: { on in
+                SpaceCard {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(alert.name).font(.headline)
+                            Text("\(alert.displayCode) · \(alert.condition == "change" ? "当日涨跌幅" : "价格")\(alert.direction) \(alert.thresholdText)").font(.subheadline)
+                        }
+                        Spacer()
+                        Toggle("启用\(alert.name)提醒", isOn: Binding(get: { alert.enabled }, set: { on in
                             _ = vm.commitLedger { state in
                                 if let i = state.priceAlerts.firstIndex(where: { $0.id == alert.id }) {
                                     state.priceAlerts[i].enabled = on
                                     if on { state.priceAlerts[i].armed = true }
                                 }
                             }
-                        }))
-                        .labelsHidden()
-                    Button("删除", role: .destructive) {
-                        _ = vm.commitLedger { state in state.priceAlerts.removeAll { $0.id == alert.id } }
-                    }.font(.caption)
-                }
-                .padding(.vertical, 2)
-            }
-            if let stock {
-                HStack(spacing: 8) {
-                    Picker("", selection: $direction) {
-                        Text("高于").tag("高于")
-                        Text("低于").tag("低于")
+                        })).labelsHidden().disabled(alert.repeatMode == "once" && alert.triggerCount > 0)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 130)
-                    TextField("提醒价（\(stock.market.currencyName)）", text: $targetText)
-                        .keyboardType(.decimalPad)
-                        .textFieldStyle(.roundedBorder)
-                    Button("添加") { add(stock: stock) }.font(.body.bold())
+                    Text(alert.stateNote ?? (alert.enabled ? (alert.armed ? "生效中" : "已触发，等待有效数据回到阈值另一侧") : "已暂停")).font(.subheadline).foregroundStyle(.secondary)
+                    Text("\(alert.repeatMode == "once" ? "一次" : "重复") · 最近检查 \(DataFreshness.timeText(alert.lastCheckedAt))").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        NavigationLink("新建同标的规则") { PriceAlertCreationPage(stock: StockRef(code: alert.code, name: alert.name, market: alert.market)) }
+                        Spacer()
+                        Button("删除", role: .destructive) { _ = vm.commitLedger { $0.priceAlerts.removeAll { $0.id == alert.id } } }
+                    }.frame(minHeight: 44)
                 }
-                if let q = vm.quotes[stock.id], DataFreshness.canDisplay(q) {
-                    Text("现价 \(String(format: "%.3f", q.price))\(stock.market.currencyName)（\(q.source) · \(q.crossNote)，行情截至 \(DataFreshness.timeText(q.quoteTime))）。仅App前台刷新/检查时触发，后台可能不提醒；触发后不重复提醒，价格回到另一侧重新布防；可关可删。")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(Color.warningGPT) }
             }
+            if let stock { NavigationLink("创建价格提醒") { PriceAlertCreationPage(stock: stock) }.buttonStyle(PrimaryPageButtonStyle()) }
+            DisclosureGroup("检查与重复规则") { Text(PriceAlertEngine.foregroundNote + "过期、冲突、时间未知或条件数据缺失时不触发，也不重新布防。重复提醒须回到阈值另一侧；一次提醒触发后结束。") .font(.caption).foregroundStyle(.secondary) }
         }
-    }
-
-    private func add(stock: StockRef) {
-        guard let target = Double(targetText), target > 0, target.isFinite else {
-            msg = "提醒价填大于0的数字"
-            return
-        }
-        let alert = PriceAlert(code: stock.code, name: stock.name, market: stock.market,
-                               direction: direction, targetPrice: target)
-        if vm.commitLedger(change: { $0.priceAlerts.append(alert) }) { targetText = ""; msg = "" }
-        else { msg = vm.ledgerError ?? "未保存" }
     }
 }

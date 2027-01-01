@@ -1,0 +1,322 @@
+[
+  {
+    "id": "price-once-first",
+    "condition": "price",
+    "repeatMode": "once",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": true,
+      "enabled": false,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "once-cannot-reenable",
+    "condition": "price",
+    "repeatMode": "once",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": true,
+    "seq": 1,
+    "price": 101,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": false,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "repeat-first",
+    "condition": "price",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": true,
+      "enabled": true,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "repeat-no-duplicate",
+    "condition": "price",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": false,
+    "seq": 1,
+    "price": 101,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "repeat-rearm",
+    "condition": "price",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": false,
+    "seq": 1,
+    "price": 99,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": true,
+      "seq": 1
+    }
+  },
+  {
+    "id": "stale-cannot-rearm",
+    "condition": "price",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": false,
+    "seq": 1,
+    "price": 99,
+    "changePct": 1,
+    "trusted": false,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "conflict-cannot-trigger",
+    "condition": "price",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": 1,
+    "trusted": false,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": true,
+      "seq": 0
+    }
+  },
+  {
+    "id": "change-up-once",
+    "condition": "change",
+    "repeatMode": "once",
+    "direction": "above",
+    "targetPrice": 0,
+    "targetChangePct": 1,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": true,
+      "enabled": false,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "change-negative-below",
+    "condition": "change",
+    "repeatMode": "repeat",
+    "direction": "below",
+    "targetPrice": 0,
+    "targetChangePct": -2,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": -2.5,
+    "trusted": true,
+    "expected": {
+      "trigger": true,
+      "enabled": true,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "change-zero-is-valid",
+    "condition": "change",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 0,
+    "targetChangePct": 0,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": 0,
+    "trusted": true,
+    "expected": {
+      "trigger": true,
+      "enabled": true,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "change-missing-not-zero",
+    "condition": "change",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 0,
+    "targetChangePct": 0,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": null,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": true,
+      "seq": 0
+    }
+  },
+  {
+    "id": "change-missing-not-rearm",
+    "condition": "change",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 0,
+    "targetChangePct": 1,
+    "enabled": true,
+    "armed": false,
+    "seq": 1,
+    "price": 101,
+    "changePct": null,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": false,
+      "seq": 1
+    }
+  },
+  {
+    "id": "change-rearm",
+    "condition": "change",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 0,
+    "targetChangePct": 1,
+    "enabled": true,
+    "armed": false,
+    "seq": 1,
+    "price": 101,
+    "changePct": 0,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": true,
+      "seq": 1
+    }
+  },
+  {
+    "id": "invalid-price",
+    "condition": "price",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 0,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": true,
+      "seq": 0
+    }
+  },
+  {
+    "id": "disabled-rule",
+    "condition": "price",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 100,
+    "targetChangePct": null,
+    "enabled": false,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": false,
+      "armed": true,
+      "seq": 0
+    }
+  },
+  {
+    "id": "invalid-change-threshold",
+    "condition": "change",
+    "repeatMode": "repeat",
+    "direction": "above",
+    "targetPrice": 0,
+    "targetChangePct": null,
+    "enabled": true,
+    "armed": true,
+    "seq": 0,
+    "price": 101,
+    "changePct": 1,
+    "trusted": true,
+    "expected": {
+      "trigger": false,
+      "enabled": true,
+      "armed": true,
+      "seq": 0
+    }
+  }
+]

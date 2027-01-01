@@ -3,7 +3,7 @@ import SwiftUI
 enum WatchlistConfirmation {
     static func additions(_ candidates: [ImportCandidate], existing: Set<String>) throws -> [StockRef] {
         let selected = candidates.filter { $0.selected && !existing.contains($0.id) }
-        guard selected.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) && !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }),
+        guard selected.allSatisfy({ $0.reviewed && StockCodeParser.isValid(code: $0.code, market: $0.market) && !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }),
               Set(selected.map(\.id)).count == selected.count else { throw StateError.invalid }
         return selected.map { StockRef(code: $0.code, name: $0.name, market: $0.market) }
     }
@@ -23,18 +23,44 @@ struct WatchlistLandingPage: View {
             AppPage(title: "自选") {
                 Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
                 NavigationLink { SearchWatchPage(initialMarket: market) } label: {
-                    SpaceCard { IconRow(icon: "magnifyingglass", title: "搜索名称或代码", sub: "核对市场后手动加入") }
+                    SpaceCard {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            Text("搜索名称或代码").foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }.frame(minHeight: 24)
+                    }
                 }.buttonStyle(.plain)
                 HStack {
                     NavigationLink("添加自选") { SearchWatchPage(initialMarket: market) }.buttonStyle(PrimaryPageButtonStyle())
-                    Button("截图导入") { showImport = true }.buttonStyle(.bordered)
+                    Button { showImport = true } label: {
+                        Label("截图导入", systemImage: "viewfinder").frame(maxWidth: .infinity, minHeight: 38)
+                    }.buttonStyle(.bordered)
                 }.frame(minHeight: 48)
-                Toggle("按名称排序", isOn: $sortByName).frame(minHeight: 44)
+                HStack {
+                    Text("自选列表").font(.headline)
+                    Spacer()
+                    Menu {
+                        Button("添加顺序") { sortByName = false }
+                        Button("按名称排序") { sortByName = true }
+                    } label: { Label(sortByName ? "名称排序" : "添加顺序", systemImage: "arrow.up.arrow.down").font(.subheadline) }
+                    .frame(minHeight: 44)
+                }
                 if stocks.isEmpty { DataStateView(state: .empty, title: "还没有\(market.displayName)自选", detail: "使用搜索或本地识别，核对后添加；不填入示例股。") }
-                ForEach(stocks) { stock in
+                if !stocks.isEmpty {
                     SpaceCard {
-                        NavigationLink { StockDetailView(stock: stock) } label: { QuoteRow(stock: stock) }.buttonStyle(.plain)
-                        NavigationLink { PriceAlertCreationPage(stock: stock) } label: { Label("价格提醒", systemImage: "bell") }.frame(minHeight: 44)
+                        VStack(spacing: 0) {
+                            ForEach(Array(stocks.enumerated()), id: \.element.id) { index, stock in
+                                if index > 0 { Divider() }
+                                HStack(spacing: 4) {
+                                    NavigationLink { StockDetailView(stock: stock) } label: { QuoteRow(stock: stock) }.buttonStyle(.plain)
+                                    NavigationLink { PriceAlertCreationPage(stock: stock) } label: {
+                                        Image(systemName: "bell").frame(width: 44, height: 44)
+                                    }.accessibilityLabel("为\(stock.name)创建价格提醒")
+                                }.padding(.vertical, 6)
+                            }
+                        }
                     }
                 }
                 Button("刷新行情") { Task { await vm.refresh() } }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
@@ -53,7 +79,10 @@ struct SearchWatchPage: View {
     @State private var source = ""
     @State private var note = ""
     @State private var busy = false
-    init(initialMarket: StockMarket = .a) { _market = State(initialValue: initialMarket) }
+    init(initialMarket: StockMarket = .a, initialQuery: String = "", initialResults: [StockRef] = [], initialSource: String = "") {
+        _market = State(initialValue: initialMarket); _query = State(initialValue: initialQuery)
+        _results = State(initialValue: initialResults); _source = State(initialValue: initialSource)
+    }
     var body: some View {
         AppPage(title: "搜索加自选") {
             TextField("名称或代码", text: $query).textFieldStyle(.roundedBorder).autocorrectionDisabled().onSubmit { Task { await search() } }
@@ -95,12 +124,51 @@ struct SearchWatchPage: View {
 }
 
 struct PriceAlertCreationPage: View {
+    @EnvironmentObject var vm: AppViewModel
+    @Environment(\.dismiss) private var dismiss
     let stock: StockRef
+    @State private var condition = "price"
+    @State private var direction = "高于"
+    @State private var target = ""
+    @State private var repeatMode = "once"
+    @State private var message = ""
+    private var rule: PriceAlert? {
+        guard let value = Double(target.trimmingCharacters(in: .whitespaces)), value.isFinite else { return nil }
+        let candidate = PriceAlert(code: stock.code, name: stock.name, market: stock.market,
+            direction: direction, targetPrice: condition == "price" ? value : 0,
+            condition: condition, targetChangePct: condition == "change" ? value : nil, repeatMode: repeatMode)
+        return candidate.validRule ? candidate : nil
+    }
     var body: some View {
         AppPage(title: "创建价格提醒") {
             Text("\(stock.name) · \(stock.displayCode)").font(.title3.weight(.semibold))
-            PriceAlertsCard(stock: stock)
-            Text("仅提供现有高于/低于阈值能力；涨跌幅与新增重复策略尚未支持。仅前台检查，不保证后台到达。").font(.caption).foregroundStyle(.secondary)
+            Text("\(stock.market.badge) · \(stock.market.currencyName)").foregroundStyle(.secondary)
+            SpaceCard {
+                Text("提醒条件").font(.headline)
+                Picker("条件", selection: $condition) { Text("到价").tag("price"); Text("涨跌幅").tag("change") }.pickerStyle(.segmented)
+                Picker("方向", selection: $direction) { Text("达到／高于").tag("高于"); Text("达到／低于").tag("低于") }.pickerStyle(.segmented)
+                TextField(condition == "price" ? "阈值（\(stock.market.currencyName)）" : "当日涨跌幅阈值（%，跌幅填负数）", text: $target)
+                    .textFieldStyle(.roundedBorder).keyboardType(condition == "price" ? .decimalPad : .numbersAndPunctuation).frame(minHeight: 48)
+                Text("重复设置").font(.headline)
+                Picker("重复", selection: $repeatMode) { Text("一次").tag("once"); Text("重复").tag("repeat") }.pickerStyle(.segmented)
+                Text(repeatMode == "once" ? "首次满足条件后结束；暂停或恢复不会抹去已触发记录。" : "触发后须用有效数据回到阈值另一侧，才重新布防；持续满足不会刷屏。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            SpaceCard {
+                Text("最近有效行情").font(.headline)
+                if let q = vm.quotes[stock.id], DataFreshness.canTrigger(q) {
+                    Text("\(QuoteValidation.priceText(q.price)) \(stock.market.currencyName)")
+                    Text("来源时间 \(DataFreshness.timeText(q.quoteTime))").font(.caption).foregroundStyle(.secondary)
+                } else { Text("当前没有通过触发校验的行情；规则可以保存，数据恢复前不会触发。").foregroundStyle(.secondary) }
+            }
+            if let rule { Text("预览：\(condition == "change" ? "当日涨跌幅" : "价格")\(direction) \(rule.thresholdText)，且行情通过新鲜度与双源校验时记录提醒。") }
+            Button("保存提醒") {
+                guard let rule else { return }
+                if vm.commitLedger(change: { $0.priceAlerts.append(rule) }) { dismiss() }
+                else { message = vm.ledgerError ?? "保存未完成，请重试" }
+            }.buttonStyle(PrimaryPageButtonStyle()).disabled(rule == nil || vm.ledger == nil)
+            if !message.isEmpty { Text(message).foregroundStyle(Color.warningGPT) }
+            Text(PriceAlertEngine.foregroundNote).font(.caption).foregroundStyle(.secondary)
         }
     }
 }

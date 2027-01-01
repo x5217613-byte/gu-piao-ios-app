@@ -4,7 +4,7 @@ import Vision
 import UIKit
 
 // MARK: - 自选截图导入：选截图 -> 本机 OCR 识别代码/名称 -> 勾选确认 -> 导入自选
-// OCR 在手机本地跑（Vision），图片不上传；只有名称没代码时，用东财专题搜索反查代码（延迟，许可未确认）。
+// OCR 在手机本地跑（Vision），图片和识别文字不上传；只有名称时必须手工核对代码。
 
 struct ImportCandidate: Identifiable {
 var code: String
@@ -12,6 +12,7 @@ var name: String
 var market: StockMarket = .a
 var selected: Bool = true
 var already: Bool = false // 已在自选里
+var reviewed: Bool = false // 识别成功不等于用户核对
 var id: String { "\(market.rawValue):\(code)" }
 var displayCode: String { market == .hk ? "\(code).HK" : code }
 }
@@ -208,14 +209,17 @@ init(candidates: [ImportCandidate] = []) {
     _candidates = State(initialValue: candidates)
 }
 
-private var selectedCount: Int { candidates.filter { $0.selected && !$0.already}.count}
+private var selectedCount: Int { candidates.filter { $0.selected && !$0.already }.count }
+private var reviewedCount: Int { candidates.filter { $0.selected && !$0.already && $0.reviewed }.count }
+private var canConfirm: Bool { selectedCount > 0 && reviewedCount == selectedCount }
 
 var body: some View {
 let t = AppTheme.current(raw)
 NavigationStack {
 PageScroll {
 SpaceCard {
-CardTitle(title: "截图导入自选", sub: "Vision本地识别 · 逐项手工核对")
+HStack { Label("本地识别", systemImage: "iphone").font(.headline); Spacer(); Text("步骤 \(candidates.isEmpty ? 1 : 2)/3").font(.subheadline).foregroundStyle(t.accent) }
+Text("选取截图 → 识别并核对 → 加入自选").font(.caption).foregroundStyle(t.dim)
 PhotosPicker(selection: $pickerItems, maxSelectionCount: 5, matching:.images) {
 HStack(spacing: 8) {
 Image(systemName: "photo.on.rectangle")
@@ -228,7 +232,7 @@ Image(systemName: "chevron.right").foregroundStyle(t.dim)
 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(t.border))
 }
 .foregroundStyle(.primary)
-Text("在券商/同花顺/东方财富里截自选列表图，图里有股票代码或名称就能认。港股认带HK标记或5位代码（如00700、700.HK），纯短数字不猜、可能漏认，请核对。识别在手机本地完成，图片不上传；只有名称时必须手工核对代码；本页面不上传图片或识别文字。")
+Text("识别在手机本地完成，图片与文字不上传。逐项核对市场、代码和名称后加入；港股短数字不猜。")
 .font(.footnote).foregroundStyle(t.dim)
 if busy {
 HStack(spacing: 10) {
@@ -254,7 +258,7 @@ Text(message).font(.subheadline).foregroundStyle(t.dim)
 
 if !candidates.isEmpty {
 SpaceCard {
-CardTitle(title: "识别到 \(candidates.count) 只", sub: "勾选要导入的")
+CardTitle(title: "识别结果 \(candidates.count) 项", sub: "可取消选择排除该项；选中项必须逐项核对")
 ForEach(candidates.indices, id: \.self) { index in
 VStack(alignment: .leading, spacing: 8) {
 Toggle(candidates[index].name.isEmpty ? "待核对名称" : candidates[index].name, isOn: $candidates[index].selected)
@@ -262,24 +266,30 @@ Toggle(candidates[index].name.isEmpty ? "待核对名称" : candidates[index].na
 Picker("市场", selection: $candidates[index].market) {
 Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk)
 }
-TextField("核对代码", text: $candidates[index].code).autocorrectionDisabled()
-TextField("核对名称", text: $candidates[index].name)
-Text("修改后请重新勾选；代码和市场不匹配不得加入").font(.caption).foregroundStyle(t.dim)
+HStack {
+TextField("核对代码", text: $candidates[index].code).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+TextField("核对名称", text: $candidates[index].name).textFieldStyle(.roundedBorder)
+}.frame(minHeight: 44)
+Toggle("已核对市场、代码和名称", isOn: $candidates[index].reviewed).font(.subheadline)
+.disabled(!StockCodeParser.isValid(code: candidates[index].code, market: candidates[index].market) || candidates[index].name.trimmingCharacters(in: .whitespaces).isEmpty)
+if !candidates[index].reviewed { Label("资料待核对", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(t.warningText) }
 }
-.onChange(of: candidates[index].code) { _ in candidates[index].selected = false }
-.onChange(of: candidates[index].market) { _ in candidates[index].selected = false }
+.onChange(of: candidates[index].code) { _ in candidates[index].selected = false; candidates[index].reviewed = false }
+.onChange(of: candidates[index].name) { _ in candidates[index].selected = false; candidates[index].reviewed = false }
+.onChange(of: candidates[index].market) { _ in candidates[index].selected = false; candidates[index].reviewed = false }
 .padding(12).background(t.surface2).clipShape(RoundedRectangle(cornerRadius: 12))
 }
 Button {
 importSelected()
 } label: {
-Text(selectedCount > 0 ? "导入选中的 \(selectedCount) 只" : "没有可导入的")
+Text("确认后加入 \(selectedCount) 只")
 .font(.body.bold()).foregroundStyle(t.onAccent)
 .frame(maxWidth:.infinity).padding(.vertical, 13)
-.background(selectedCount > 0 ? t.accent : t.dim.opacity(0.4))
+.background(canConfirm ? t.accent : t.dim.opacity(0.4))
 .clipShape(RoundedRectangle(cornerRadius: 12))
 }
-.disabled(selectedCount == 0)
+.disabled(!canConfirm)
+Text("已确认 \(reviewedCount)/\(selectedCount) 项 · 取消不改自选").font(.caption).foregroundStyle(t.dim)
 }
 }
 }
@@ -287,7 +297,7 @@ Text(selectedCount > 0 ? "导入选中的 \(selectedCount) 只" : "没有可导�
 .navigationBarTitleDisplayMode(.inline)
 .toolbar {
 ToolbarItem(placement:.cancellationAction) {
-Button("关闭") { dismiss()}
+Button("取消") { dismiss()}
 }
 }
 .onChange(of: pickerItems) { items in

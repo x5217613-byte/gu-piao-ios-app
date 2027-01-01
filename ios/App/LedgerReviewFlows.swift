@@ -127,8 +127,10 @@ extension AppViewModel {
             var alert = incoming.priceAlerts[i]
             if let old = current.priceAlerts.first(where: { $0.id == alert.id }) {
                 alert.triggerCount = max(alert.triggerCount, old.triggerCount)
+                if old.repeatMode == "once" { alert.repeatMode = "once" }
                 alert.armed = alert.armed && old.armed
                 alert.enabled = alert.enabled && old.enabled
+                if alert.repeatMode == "once" && alert.triggerCount > 0 { alert.enabled = false; alert.armed = false }
                 alert.lastCheckedAt = [alert.lastCheckedAt, old.lastCheckedAt].compactMap { $0 }.max()
                 incoming.priceAlerts[i] = alert
             }

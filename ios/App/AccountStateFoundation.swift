@@ -93,7 +93,7 @@ struct AccountStatePackage: Codable {
             }
         }
         guard holdings.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) && $0.shares > 0 && $0.cost.isFinite && $0.cost > 0 }),
-              priceAlerts.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) && $0.targetPrice.isFinite && $0.targetPrice > 0 }) else { throw StateError.invalid }
+              priceAlerts.allSatisfy({ StockCodeParser.isValid(code: $0.code, market: $0.market) && $0.validRule }) else { throw StateError.invalid }
         for lot in lots.values {
             if lot.source == .userConfirmed && lot.confirmedAt == nil { throw StateError.invalid }
             if lot.source == .officialVerified && (lot.verifiedAt == nil || lot.sourceURL?.isEmpty != false) { throw StateError.invalid }

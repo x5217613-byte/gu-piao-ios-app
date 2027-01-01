@@ -329,6 +329,15 @@ struct PriceAlert: Codable, Identifiable {
     var market: StockMarket = .a
     var direction: String       // 高于 / 低于
     var targetPrice: Double
+    var condition: String = "price" // price / change；旧规则默认到价
+    var targetChangePct: Double? = nil
+    var repeatMode: String = "repeat" // once / repeat；旧规则保持重复
+    var validRule: Bool {
+        ["高于", "低于"].contains(direction) && ["once", "repeat"].contains(repeatMode) && triggerCount >= 0 &&
+        (condition == "price" ? targetPrice.isFinite && targetPrice > 0 :
+            condition == "change" && targetChangePct.map { $0.isFinite && $0 >= -100 && $0 <= 10000 } == true)
+    }
+    var thresholdText: String { condition == "change" ? "\(targetChangePct.map { String(format: "%+.2f", $0) } ?? "未知")%" : "\(String(format: "%.3f", targetPrice))\(market.currencyName)" }
     var enabled: Bool = true
     var armed: Bool = true      // 是否布防中（触发后 false，回另一侧或重开才 true）
     var triggerCount: Int = 0
@@ -338,18 +347,19 @@ struct PriceAlert: Codable, Identifiable {
     var stockId: String { "\(market.rawValue):\(code)" }
     var displayCode: String { market == .hk ? "\(code).HK" : code }
     enum CodingKeys: String, CodingKey {
-        case id, code, name, market, direction, targetPrice, enabled, armed, triggerCount, expiresAt, lastCheckedAt, stateNote
+        case id, code, name, market, direction, targetPrice, condition, targetChangePct, repeatMode, enabled, armed, triggerCount, expiresAt, lastCheckedAt, stateNote
     }
     init(id: UUID = UUID(), code: String, name: String, market: StockMarket = .a,
          direction: String, targetPrice: Double, enabled: Bool = true,
          armed: Bool = true, triggerCount: Int = 0,
          expiresAt: Date? = nil, lastCheckedAt: Date? = nil,
-         stateNote: String? = nil) {
+         stateNote: String? = nil, condition: String = "price", targetChangePct: Double? = nil, repeatMode: String = "repeat") {
         self.id = id; self.code = code; self.name = name; self.market = market
         self.direction = direction; self.targetPrice = targetPrice
         self.enabled = enabled; self.armed = armed; self.triggerCount = triggerCount
         self.expiresAt = expiresAt; self.lastCheckedAt = lastCheckedAt
         self.stateNote = stateNote
+        self.condition = condition; self.targetChangePct = targetChangePct; self.repeatMode = repeatMode
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -359,6 +369,9 @@ struct PriceAlert: Codable, Identifiable {
         market = try c.decodeIfPresent(StockMarket.self, forKey: .market) ?? .a
         direction = try c.decode(String.self, forKey: .direction)
         targetPrice = try c.decode(Double.self, forKey: .targetPrice)
+        condition = try c.decodeIfPresent(String.self, forKey: .condition) ?? "price"
+        targetChangePct = try c.decodeIfPresent(Double.self, forKey: .targetChangePct)
+        repeatMode = try c.decodeIfPresent(String.self, forKey: .repeatMode) ?? "repeat"
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         armed = try c.decodeIfPresent(Bool.self, forKey: .armed) ?? true
         triggerCount = try c.decodeIfPresent(Int.self, forKey: .triggerCount) ?? 0

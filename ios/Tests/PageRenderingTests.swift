@@ -25,12 +25,18 @@ final class PageRenderingTests: XCTestCase {
         let vm = AppViewModel(stateURL: directory.appendingPathComponent("state.json"), defaults: defaults, allowsNetwork: false)
         let id = UUID(uuidString: "10000000-0000-0000-0000-000000000001")!
         let stock = StockRef(code: "510300", name: "测试夹具ETF", market: .a)
+        let second = StockRef(code: "600000", name: "测试夹具证券二", market: .a)
+        let third = StockRef(code: "000001", name: "测试夹具旧报价", market: .a)
         let now = Date()
         var record = TradeRecord(accountId: id, code: stock.code, name: stock.name, side: "买入（模拟）", shares: 100,
             price: 10, amount: 1000, fee: 5, cashAfter: 40000, reason: "测试夹具：仅检查视图和原流水展示", quoteTimeText: "测试来源时间")
         record.createdAt = now.addingTimeInterval(-3600)
         XCTAssertTrue(vm.commitLedger { state in
-            state.watchlist = [stock]
+            state.watchlist = [stock, second, third]
+            state.priceAlerts = [
+                PriceAlert(code: stock.code, name: stock.name, direction: "高于", targetPrice: 11, stateNote: "测试夹具：生效中", repeatMode: "once"),
+                PriceAlert(code: second.code, name: second.name, direction: "低于", targetPrice: 0, enabled: false, armed: false, triggerCount: 1, stateNote: "测试夹具：一次提醒已完成", condition: "change", targetChangePct: -2, repeatMode: "once"),
+                PriceAlert(code: third.code, name: third.name, direction: "高于", targetPrice: 10, stateNote: "测试夹具：因数据滞后暂停")]
             state.accounts = [PaperAccount(id: id, name: "测试夹具账户", cash: 40000, principal: 100000,
                 positions: [Position(code: stock.code, name: stock.name, shares: 6000, cost: 9)], trades: [record])]
             state.safety = [id: AccountSafetyState(market: .a, currency: "CNY", migration: .confirmed, baselineAt: now)]
@@ -39,6 +45,12 @@ final class PageRenderingTests: XCTestCase {
             quoteTime: now, fetchedAt: now, source: "测试夹具双源", crossNote: "测试夹具：有效展示，不代表真实行情")
         quote.open = 10; quote.high = 10; quote.low = 10
         vm.quotes[stock.id] = quote
+        var secondQuote = quote; secondQuote.code = second.code; secondQuote.name = second.name
+        secondQuote.price = 12; secondQuote.prevClose = 12 / 1.01; secondQuote.open = 12; secondQuote.high = 12; secondQuote.low = 12
+        vm.quotes[second.id] = secondQuote
+        var thirdQuote = quote; thirdQuote.code = third.code; thirdQuote.name = third.name; thirdQuote.trusted = false; thirdQuote.currentPriceValid = false
+        thirdQuote.quoteTime = now.addingTimeInterval(-1000); thirdQuote.crossNote = "测试夹具：数据滞后，相关模拟暂停"
+        vm.quotes[third.id] = thirdQuote
         vm.quoteTime = now; vm.updatedAt = now
         vm.mood.turnoverYi = 1234; vm.mood.upCount = 100; vm.mood.downCount = 90; vm.mood.poolDate = "测试来源日"
         vm.boardsTop = [BoardItem(name: "测试夹具板块", changePct: 1.2)]
@@ -51,14 +63,14 @@ final class PageRenderingTests: XCTestCase {
         let restorePlan = try vm.previewRestore(backup, mode: "replace")
         let closes = (0..<200).map { 10 + Double($0) * 0.01 + sin(Double($0) / 10) }
         let backtest = try XCTUnwrap(Backtester.run(closes: closes, strategy: .dualMA))
-        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: nil, fetchedAt: now, benchmarkEquity: closes.map { $0 / closes[0] })
+        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: RollingOutOfSample.dualMAWalkForward(closes: closes, trainDays: 70, testDays: 40), fetchedAt: now, benchmarkEquity: closes.map { $0 / closes[0] })
         let pages: [(String, AnyView, PrimaryTab)] = [
             ("01-home", AnyView(HomeView(tab: .constant(0))), .home),
-            ("04-watchlist-ocr", AnyView(WatchlistImportView(candidates: [ImportCandidate(code: "600000", name: "测试夹具待核对", selected: false)])), .watch),
+            ("04-watchlist-ocr", AnyView(WatchlistImportView(candidates: [ImportCandidate(code: "600001", name: "测试夹具已核对", reviewed: true), ImportCandidate(code: "002001", name: "测试夹具待核对")])), .watch),
             ("07-announcement-reading", AnyView(AnnouncementReadingPage(item: vm.news[0], stock: stock)), .more),
             ("35-notification-center", AnyView(RemindersView()), .more),
             ("37-ah-premium", AnyView(AppPage(title: "AH溢价") { AHPremiumCard(stock: StockRef(code: "601318", name: "测试夹具配对A股", market: .a)) }), .more),
-            ("02-watchlist", AnyView(WatchlistLandingPage()), .watch), ("03-search-add", AnyView(SearchWatchPage()), .watch),
+            ("02-watchlist", AnyView(WatchlistLandingPage()), .watch), ("03-search-add", AnyView(SearchWatchPage(initialQuery: "测试夹具", initialResults: [stock, StockRef(code: "600001", name: "测试夹具待加入一"), StockRef(code: "002001", name: "测试夹具待加入二")], initialSource: "测试夹具搜索结果，不是真实证券检索")), .watch),
             ("05-stock-overview", AnyView(StockDetailView(stock: stock)), .watch),
             ("06-stock-announcements", AnyView(StockDetailView(stock: stock, section: .announcements)), .watch),
             ("08-stock-research", AnyView(StockDetailView(stock: stock, section: .research)), .watch),

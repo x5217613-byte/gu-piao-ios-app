@@ -26,10 +26,11 @@ final class PageGroupTests: XCTestCase {
         XCTAssertNil(WeeklyLedger.fees([trade(start, fee: -.infinity)]))
     }
     func testManualWatchReviewRejectsWholeInvalidSelectionAndDoesNotMutate() throws {
-        let original = ImportCandidate(code: "510300", name: "fixture")
+        let original = ImportCandidate(code: "510300", name: "fixture", reviewed: true)
         XCTAssertEqual(try WatchlistConfirmation.additions([original], existing: []).count, 1)
         XCTAssertTrue(try WatchlistConfirmation.additions([original], existing: [original.id]).isEmpty)
         XCTAssertThrowsError(try WatchlistConfirmation.additions([original, original], existing: []))
+        XCTAssertThrowsError(try WatchlistConfirmation.additions([ImportCandidate(code: "600000", name: "not-reviewed")], existing: []), "识别成功或已勾选不等于人工核对")
         XCTAssertThrowsError(try WatchlistConfirmation.additions([ImportCandidate(code: "", name: "name-only")], existing: []))
         let vm = isolatedViewModel()
         let before = vm.watchlist
