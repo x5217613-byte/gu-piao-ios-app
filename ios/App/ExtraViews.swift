@@ -543,30 +543,36 @@ struct LegacyMoodView: View {
 
 struct BoardsView: View {
     @EnvironmentObject var vm: AppViewModel
+    @State private var market: StockMarket = .a
+    @State private var showGainers = true
     var body: some View {
-        PageScroll {
-            SpaceCard {
-                CardTitle(title: "涨幅靠前板块", sub: "新浪专题（延迟）· 成交额不是主力净流入")
-                if let note = vm.boardsNote {
-                    Text(note).font(.caption).foregroundStyle(Color.warningGPT)
-                } else if vm.boardsTop.isEmpty { Text("还没有板块数据（暂无），下拉刷新").foregroundStyle(.secondary) }
-                ForEach(vm.boardsTop) { b in BoardRow(b: b) }
-            }
-            SpaceCard {
-                CardTitle(title: "跌幅靠前板块", sub: "新浪专题（延迟）")
-                if vm.boardsBottom.isEmpty && vm.boardsNote == nil {
-                    Text("还没有板块数据（暂无），下拉刷新").foregroundStyle(.secondary)
+        AppPage(title: "板块轮动") {
+            Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
+            Text("分类来源：新浪专题；历史成分与来源日期未单独提供。").font(.caption).foregroundStyle(.secondary)
+            if market == .hk { DataStateView(state: .empty, title: "港股板块序列尚未接入", detail: "不使用A股板块替代。") }
+            else {
+                HStack { Text("今日来源快照").font(.subheadline.weight(.semibold)); Spacer(); Button("近5日（资料未接入）") {}.disabled(true) }.frame(minHeight: 44)
+                Picker("排序", selection: $showGainers) { Text("涨幅靠前").tag(true); Text("跌幅靠前").tag(false) }.pickerStyle(.segmented)
+                if let note = vm.boardsNote { DataStateView(state: .failed, title: "本次板块资料未全部取得", detail: note) }
+                let rows = showGainers ? vm.boardsTop : vm.boardsBottom
+                if rows.isEmpty { DataStateView(state: .empty, title: "当前范围暂无板块资料", detail: "未取得资料不补排名。") }
+                SpaceCard {
+                    ForEach(rows) { board in
+                        NavigationLink {
+                            AppPage(title: board.name) {
+                                SpaceCard { BoardRow(b: board) }
+                                DataStateView(state: .empty, title: "成分列表尚未接入", detail: "不以领涨股冒充完整成分。当前数据源未保留可核对的成分日期与代码列表。")
+                                Text("历史成分未核实时，历史成分回测暂停。").foregroundStyle(.secondary)
+                            }
+                        } label: { HStack { BoardRow(b: board); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }.frame(minHeight: 64) }.buttonStyle(.plain)
+                        Divider()
+                    }
                 }
-                ForEach(vm.boardsBottom) { b in BoardRow(b: b) }
+                Text("最近抓取 \(DataFreshness.timeText(vm.boardsUpdatedAt))；不能替代行情源时间。").font(.caption).foregroundStyle(.secondary)
             }
-            SpaceCard {
-                Text("板块涨跌和成交额变化不等于资金净流入，也不代表之后排序。近5日序列与历史成分日期尚未接入，不开放历史成分回测。").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .themeBackground()
-        .navigationTitle("板块轮动")
-        .task { await vm.refreshBoards() }
-        .refreshable { await vm.refreshBoards() }
+            SpaceCard { Text("板块涨跌和成交额变化不等于资金净流入，也不代表之后排序。近5日序列和历史成分未接入，历史成分回测暂不可用。").font(.caption).foregroundStyle(.secondary) }
+            Button("刷新本页资料") { Task { await vm.refreshBoards() } }.buttonStyle(PrimaryPageButtonStyle())
+        }.task { await vm.refreshBoards() }.refreshable { await vm.refreshBoards() }
     }
 }
 
@@ -598,7 +604,7 @@ struct BoardRow: View {
 struct BillboardView: View {
     @EnvironmentObject var vm: AppViewModel
     var body: some View {
-        PageScroll {
+        AppPage(title: "龙虎榜") {
             SpaceCard {
                 CardTitle(title: "龙虎榜净买入靠前",
                           sub: "东财专题（延迟）\(vm.billboard.first.map { " · \($0.date)" } ?? "") · 同股多原因已合并，净额取最大一条不相加")
@@ -625,7 +631,7 @@ struct BillboardView: View {
             }
         }
         .themeBackground()
-        .navigationTitle("龙虎榜")
+        .navigationTitle("龙虎榜").navigationBarTitleDisplayMode(.inline)
         .task { await vm.refreshBillboard() }
         .refreshable { await vm.refreshBillboard() }
     }
@@ -706,19 +712,20 @@ struct BackupView: View {
     @State private var showImporter = false
     @State private var pending: BackupPayload? = nil
     @State private var restorePlan: LedgerRestorePlan? = nil
-    @State private var restoreMode = "replace"
+    @State private var restoreMode = "merge"
+    @AppStorage("lastBackupGeneratedGPT") private var lastGenerated = 0.0
     @State private var msg = ""
     @State private var preImport: BackupPayload? = Store.load("backupBeforeImport", nil)
-    @State private var confirmRestorePre = false
 
     var body: some View {
-        PageScroll {
+        AppPage(title: "备份与恢复") {
             SpaceCard {
-                CardTitle(title: "备份与恢复", sub: "换手机/重装前先导出")
+                Text("备份版本v2").font(.headline)
+                Text("包含账户、基线、暂停边界、提醒去重和主题设置；本地文件不上传。").font(.subheadline).foregroundStyle(.secondary)
+                Text(lastGenerated > 0 ? "最近生成：\(DataFreshness.timeText(Date(timeIntervalSince1970: lastGenerated)))；是否另存请自行核对" : "尚无本机备份生成记录").font(.caption).foregroundStyle(.secondary)
                 Text("备份包含：自选 \(vm.watchlist.count) 只、模拟账户 \(vm.accounts.count) 户（含成交记录）、持仓 \(vm.holdings.count) 只、价格提醒 \(vm.priceAlerts.count) 条、港股每手已确认 \(vm.hkLotSizes.count) 只、提醒 \(vm.reminders.count) 条、当前主题。文件只存在你手里，不上传。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                Button("生成备份文件") { makeExport() }
-                    .font(.body.bold())
+                Button { makeExport() } label: { CompactMenuRow(icon: "square.and.arrow.up", title: "导出备份", subtitle: "先生成文件，再分享或保存") }.buttonStyle(.plain)
                 if let url = exportURL {
                     ShareLink(item: url) {
                         Label("分享/保存备份文件", systemImage: "square.and.arrow.up")
@@ -730,13 +737,13 @@ struct BackupView: View {
                     Text("覆盖（保留安全边界）").tag("replace")
                     Text("合并（同ID冲突拒绝）").tag("merge")
                 }
-                Button("导入备份文件…") { showImporter = true }
-                    .font(.body.bold())
+                Button { showImporter = true } label: { CompactMenuRow(icon: "doc.badge.arrow.up", title: "选择备份恢复", subtitle: "先看预览，确认后才写入") }.buttonStyle(.plain)
                 Text("按所选合并或覆盖方式生成预览，确认后原子写入。v1按安全基线导入，账户与旧每手确认待核对；数据异常与暂停边界保留。请先导出当前备份。")
                     .font(.caption).foregroundStyle(.secondary)
                 if let pre = preImport {
                     Button("恢复导入前的数据（\(pre.accounts.count) 户 · \(pre.watchlist.count) 只自选）") {
-                        confirmRestorePre = true
+                        do { restorePlan = try vm.previewRestore(pre, mode: "replace"); pending = pre }
+                        catch { msg = "未生成恢复预览：\(error.localizedDescription)" }
                     }
                     .font(.body.bold())
                 }
@@ -748,18 +755,6 @@ struct BackupView: View {
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: [.json]) { result in
             handleImport(result)
-        }
-        .alert("恢复导入前的数据？", isPresented: $confirmRestorePre) {
-            Button("取消", role: .cancel) {}
-            Button("确认恢复", role: .destructive) {
-                if let pre = preImport {
-                    let restored = vm.applyBackup(pre)
-                    preImport = Store.load("backupBeforeImport", nil)
-                    msg = restored ? "恢复完成，安全暂停保留" : (vm.ledgerError ?? "未恢复")
-                }
-            }
-        } message: {
-            Text("会覆盖现在的自选、模拟账、持仓、价格提醒和提醒；请先导出当前备份。")
         }
         .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil; restorePlan = nil } })) {
             NavigationStack {
@@ -790,7 +785,7 @@ struct BackupView: View {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
             try data.write(to: url, options: .atomic)
-            exportURL = url
+            exportURL = url; lastGenerated = Date().timeIntervalSince1970
             msg = "备份文件已生成，点上面分享保存到文件/微信。"
         } catch {
             msg = "备份写入失败：\(error.localizedDescription)"
@@ -804,8 +799,9 @@ struct BackupView: View {
         }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            msg = "文件读不了，换一份备份试试"
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8 * 1024 * 1024,
+              let data = try? Data(contentsOf: url), data.count <= 8 * 1024 * 1024 else {
+            msg = "文件无法读取或超过8MB，未生成恢复计划"
             return
         }
         let dec = JSONDecoder()

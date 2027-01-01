@@ -24,6 +24,16 @@ enum Strategy: String, CaseIterable, Identifiable {
     }
 }
 
+struct BacktestSwitchRecord: Identifiable {
+    let index: Int
+    let signalDate: String
+    let returnDate: String
+    let entering: Bool
+    let referenceClose: Double
+    let feeRate: Double
+    let normalizedFee: Double
+    var id: Int { index }
+}
 struct BacktestResult {
     var totalReturnPct: Double
     var annualPct: Double
@@ -46,9 +56,10 @@ struct BacktestResult {
     var laterSegmentPct: Double = 0   // 后30%时段策略收益（样本外参考）
     var closedTrades: Int = 0         // 已平仓次数，胜率按它算
     var conclusion: String = ""       // 一句话结论先行
+    var switches: [BacktestSwitchRecord] = []
 }
 
-/// 简化回测口径（与空间一致）：前复权日线；信号在收盘后产生、次日才计收益（不偷看未来）；
+/// App比例净值近似（与空间整手/滑点模型不同）：前复权日线；信号在收盘后产生、次日才计收益；
 /// 全仓进出、每次切换扣0.15%费用近似；未模拟滑点、涨跌停、停牌无法成交。
 /// 仅研究学习，不构成投资建议，过去不代表以后。
 enum Backtester {
@@ -62,17 +73,21 @@ enum Backtester {
 
     static func run(closes: [Double], dates: [String] = [], strategy: Strategy,
                     feeRate: Double = 0.0015) -> BacktestResult? {
-        guard closes.count > 70 else { return nil }
+        guard closes.count > 70, closes.allSatisfy({ $0.isFinite && $0 > 0 }),
+              dates.isEmpty || dates.count == closes.count, feeRate.isFinite, feeRate >= 0, feeRate < 1 else { return nil }
         let signals = positionSignals(closes: closes, strategy: strategy)
         var equity = 1.0, peak = 1.0, maxDD = 0.0
         var curve: [Double] = [1.0]
         var daily: [Double] = []
         var trades = 0, wins = 0, closed = 0
         var entryEquity: Double? = nil
+        var switches: [BacktestSwitchRecord] = []
         for i in 1..<closes.count {
             let before = equity
             let held = signals[i - 1]
             if held != (entryEquity != nil) {
+                switches.append(BacktestSwitchRecord(index: i, signalDate: dates.indices.contains(i - 1) ? dates[i - 1] : "第\(i)日",
+                    returnDate: dates.indices.contains(i) ? dates[i] : "第\(i + 1)日", entering: held, referenceClose: closes[i - 1], feeRate: feeRate, normalizedFee: equity * feeRate))
                 equity *= (1 - feeRate)
                 if held { entryEquity = equity; trades += 1 }
                 else if let e = entryEquity {
@@ -92,12 +107,14 @@ enum Backtester {
         let mean = daily.isEmpty ? 0 : daily.reduce(0, +) / Double(daily.count)
         let variance = daily.isEmpty ? 0 : daily.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(daily.count)
         let sharpe = variance > 0 ? mean / sqrt(variance) * sqrt(250) : 0
+        guard equity.isFinite, annual.isFinite, sharpe.isFinite, curve.allSatisfy(\.isFinite) else { return nil }
         var r = BacktestResult(
             totalReturnPct: (equity - 1) * 100, annualPct: annual,
             maxDrawdownPct: -maxDD * 100, trades: trades,
             winRatePct: closed > 0 ? Double(wins) / Double(closed) * 100 : 0,
             equity: curve, holding: signals.last ?? false, sharpe: sharpe)
         r.closedTrades = closed
+        r.switches = switches
         r.bars = closes.count
         r.startDate = dates.first ?? ""
         r.endDate = dates.last ?? ""
@@ -121,12 +138,12 @@ enum Backtester {
     /// 一句话结论：先说跑没跑赢一直拿着，再说代价（回撤/次数）
     static func conclude(_ r: BacktestResult, strategy: Strategy) -> String {
         if strategy == .dca || strategy == .grid {
-            return "结论：这类打法和一次性买入的现金流不一样，累计收益不能直接和别的策略排名比；先看回撤和你能不能坚持。"
+            return "结论：当前为简化比例仓位序列，未模拟定期现金流或实际网格挂单，不能作为真实定投或网格成交结果。"
         }
         let vs = r.excessPct >= 0
             ? "比一直拿着多赚 \(String(format: "%.1f", r.excessPct)) 个百分点"
             : "比一直拿着少赚 \(String(format: "%.1f", abs(r.excessPct))) 个百分点"
-        return "结论：这段时间\(strategy.rawValue)\(vs)，最大回撤 \(String(format: "%.0f", abs(r.maxDrawdownPct)))%，进出 \(r.trades) 次。过去不代表以后。"
+        return "结论：这段时间\(strategy.rawValue)\(vs)，最大回撤 \(String(format: "%.0f", abs(r.maxDrawdownPct)))%，开仓 \(r.trades) 次。过去不代表以后。"
     }
 
     static func diagnose(_ r: BacktestResult, strategy: Strategy) -> String {

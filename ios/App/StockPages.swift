@@ -14,17 +14,21 @@ struct StockDetailView: View {
     @State private var announcements: [NewsItem] = []
     @State private var note = ""
     @State private var loading = false
-    init(stock: StockRef, section: StockDetailSection = .overview) { self.stock = stock; _section = State(initialValue: section) }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    init(stock: StockRef, section: StockDetailSection = .overview, initialLines: [KLine] = [], initialAnnouncements: [NewsItem] = []) {
+        self.stock = stock; _section = State(initialValue: section); _lines = State(initialValue: initialLines); _announcements = State(initialValue: initialAnnouncements)
+    }
     var body: some View {
         AppPage(title: "个股详情") {
             SpaceCard {
                 Text(stock.name).font(.title2.weight(.semibold))
                 Text("\(stock.displayCode) · \(stock.market.badge)").font(.subheadline).foregroundStyle(.secondary)
                 if let q = vm.quotes[stock.id], let price = QuoteValidation.currentPrice(q) {
-                    Text(String(format: "%.3f", price)).font(.largeTitle.weight(.semibold)).monospacedDigit()
-                    ChangePill(pct: q.changePct)
-                    Text(q.crossNote).font(.caption)
-                    PageEvidenceLine(sourceTime: DataFreshness.timeText(q.quoteTime), fetchedAt: q.fetchedAt)
+                    HStack { Text(String(format: "%.3f", price)).font(section == .overview ? .largeTitle.weight(.semibold) : .title2.weight(.semibold)).monospacedDigit(); ChangePill(pct: q.changePct) }
+                    if section == .overview {
+                        Text(q.crossNote).font(.caption)
+                        PageEvidenceLine(sourceTime: DataFreshness.timeText(q.quoteTime), fetchedAt: q.fetchedAt)
+                    } else { Text("来源时间 \(DataFreshness.timeText(q.quoteTime))").font(.caption).foregroundStyle(.secondary) }
                 } else {
                     Text("—").font(.largeTitle)
                     DataStateView(state: vm.quotes[stock.id]?.crossNote.contains("冲突") == true ? .conflict : .expired,
@@ -68,12 +72,24 @@ struct StockDetailView: View {
                 else { Text("可用规则依据不足，不产生新结论。").foregroundStyle(.secondary) }
             }
             SpaceCard {
-                NavigationLink { StockHealthPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "heart.text.square", title: "个股体检", sub: "五项事实，不给综合荐股分") }
-                NavigationLink { StockPositionRiskPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "shield", title: "仓位风险", sub: "对应账户现金计入分母") }
-                NavigationLink { BoardLotPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "square.grid.3x3", title: "每手确认", sub: "来源和确认时间") }
-                NavigationLink { PriceAlertCreationPage(stock: stock) } label: { IconRow(icon: "bell", title: "价格提醒", sub: "仅前台检查") }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 12) {
+                    NavigationLink { StockHealthPage(context: StockPageContext(stock: stock)) } label: { actionLabel("个股体检", "heart.text.square") }
+                    NavigationLink { StockPositionRiskPage(context: StockPageContext(stock: stock)) } label: { actionLabel("仓位风险", "shield") }
+                    NavigationLink { BoardLotPage(context: StockPageContext(stock: stock)) } label: { actionLabel("每手确认", "square.grid.3x3") }
+                    NavigationLink { PriceAlertCreationPage(stock: stock) } label: { actionLabel("价格提醒", "bell") }
+                }
             }.buttonStyle(.plain)
+            HStack {
+                let exists = vm.watchlist.contains { $0.id == stock.id }
+                Button(exists ? "已在自选" : "加入自选") {
+                    if !vm.commitLedger(change: { if !$0.watchlist.contains(where: { $0.id == stock.id }) { $0.watchlist.append(stock) } }) { note = vm.ledgerError ?? "未加入" }
+                }.buttonStyle(.bordered).frame(minWidth: 100, minHeight: 48).disabled(exists || vm.ledger == nil)
+                NavigationLink("设价格提醒") { PriceAlertCreationPage(stock: stock) }.buttonStyle(PrimaryPageButtonStyle())
+            }
         }
+    }
+    private func actionLabel(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 8) { Image(systemName: icon).font(.title2); Text(title).font(.caption).multilineTextAlignment(.center) }.frame(maxWidth: .infinity, minHeight: 64)
     }
     private var announcementList: some View {
         Group {
@@ -195,20 +211,20 @@ struct BoardLotPage: View {
     @State private var shares = ""
     @State private var message = ""
     var body: some View {
-        AppPage(title: "每手确认") {
+        AppPage(title: "港股每手确认") {
             Text(context.stock.name).font(.title2.weight(.semibold))
             if context.stock.market == .a { Text("A股交易规则固定单位，当前无港股每手确认操作。") }
             else {
                 SpaceCard {
                     let lot = vm.ledger?.state.lots[context.stock.id]
-                    Text(vm.confirmedLotSize(for: context.stock).map { "已确认每手\($0)股" } ?? "每手尚未确认，相关模拟暂停")
+                    Label(vm.confirmedLotSize(for: context.stock).map { "已确认每手\($0)股" } ?? "每手尚未确认，相关模拟暂停", systemImage: "exclamationmark.circle").font(.headline)
                     Text(lot?.source == .officialVerified ? "官方核实来源" : lot?.source == .userConfirmed ? "用户确认，不等于官方核实" : "来源尚未核实")
                     Text("确认时间：\(DataFreshness.timeText(lot?.confirmedAt ?? lot?.verifiedAt))").font(.caption)
-                    TextField("每手股数（股）", text: $shares).keyboardType(.numberPad)
+                    TextField("每手股数（股）", text: $shares).keyboardType(.numberPad).textFieldStyle(.roundedBorder).frame(minHeight: 48)
                     Button("确认每手股数") {
                         guard let value = Int(shares), value > 0 else { message = "请填写有效股数；空值不等于撤销"; return }
                         message = vm.confirmLotSize(stock: context.stock, shares: value)
-                    }.buttonStyle(.borderedProminent).frame(minHeight: 48)
+                    }.buttonStyle(PrimaryPageButtonStyle()).disabled(Int(shares).map { $0 > 0 } != true)
                     if vm.confirmedLotSize(for: context.stock) != nil { Button("撤销已有确认", role: .destructive) { message = vm.confirmLotSize(stock: context.stock, shares: nil) }.frame(minHeight: 48) }
                 }
                 Text("不默认100股；\(HKLotAutoVerify.notConnectedNote)").font(.caption).foregroundStyle(.secondary)
@@ -233,9 +249,13 @@ struct StockPositionRiskPage: View {
                     if total.isFinite, total > 0, let q = vm.quotes[context.stock.id], let price = QuoteValidation.currentPrice(q), let position = account.positions.first(where: { $0.id == context.stock.id }) {
                         let value = price * Double(position.shares)
                         Text("占含现金总资产 \(String(format: "%.1f%%", value / total * 100))").font(.title2.weight(.semibold))
-                        Text("假设该股跌5%，账户影响约-\(String(format: "%.1f%%", value * 0.05 / total * 100))；仅情景测算，不是预测。")
+                        AllocationRing(fraction: value / total, label: "本标的 \(String(format: "%.1f%%", value / total * 100))\n现金 \(String(format: "%.1f%%", account.cash / total * 100))\n其他持仓 \(String(format: "%.1f%%", max(0, total - account.cash - value) / total * 100))")
+                        ForEach([5, 10], id: \.self) { drop in
+                            LabeledContent("假设本股下跌\(drop)%", value: "账户约-\(String(format: "%.1f%%", value * Double(drop) / total))")
+                        }
+                        Text("只改变本股价格，现金及其他持仓不变；情景测算，不是预测。") .font(.caption).foregroundStyle(.secondary)
                     } else { Text("账户币种待核对或估值覆盖不足，暂不计算精确占比。") }
-                    NavigationLink("查看对应模拟账户") { AccountDetailPage(context: AccountPageContext(accountID: account.id)) }
+                    NavigationLink("查看对应模拟账户") { AccountDetailPage(context: AccountPageContext(accountID: account.id)) }.buttonStyle(PrimaryPageButtonStyle())
                 }
             }
         }

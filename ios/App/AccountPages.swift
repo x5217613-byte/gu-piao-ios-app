@@ -45,24 +45,28 @@ struct AccountDetailPage: View {
                     Text(account.name).font(.title2.weight(.semibold))
                     Text(vm.accountSafety[account.id]?.currency ?? "市场币种待核对").foregroundStyle(.secondary)
                     let value = vm.accountValue(account)
-                    Text(value.isFinite ? "总资产 \(vm.accountMoney(value, account: account))" : "总资产待有效估值").font(.largeTitle.weight(.bold)).monospacedDigit()
-                    Text("现金 \(vm.accountMoney(account.cash, account: account))").font(.title2.weight(.bold)).monospacedDigit()
-                    Text("本金 \(vm.accountMoney(account.principal, account: account))").font(.subheadline)
+                    Text("总资产").font(.subheadline).foregroundStyle(.secondary)
+                    Text(value.isFinite ? vm.accountMoney(value, account: account) : "待有效估值").font(.largeTitle.weight(.bold)).monospacedDigit()
+                    HStack {
+                        VStack(alignment: .leading) { Text("现金").font(.caption).foregroundStyle(.secondary); Text(vm.accountMoney(account.cash, account: account)).font(.headline) }
+                        Spacer()
+                        VStack(alignment: .leading) { Text("持仓市值").font(.caption).foregroundStyle(.secondary); Text(value.isFinite ? vm.accountMoney(value - account.cash, account: account) : "估值不足").font(.headline) }
+                    }
+                    Text("本金 \(vm.accountMoney(account.principal, account: account))").font(.caption).foregroundStyle(.secondary)
                     Text("绩效待建立基线；校准前区间不可比").font(.caption).foregroundStyle(.secondary)
                 }
                 SpaceCard {
                     let safety = vm.accountSafety[account.id]
                     Label(safety?.migration == .confirmed ? "市场币种已核对" : "市场币种待核对", systemImage: "checkmark.shield")
                     Text(safety?.pauseReason.map { "成交暂停：\($0)" } ?? "没有已记录的数据异常暂停")
-                    Text("数据有效性、成交暂停和能否估值分别判断。核对币种不解除数据异常。").font(.caption).foregroundStyle(.secondary)
+                    NavigationLink("市场币种与安全核对") { AccountSafetyReviewView(accountID: account.id) }.font(.subheadline).frame(minHeight: 44)
                 }
                 SpaceCard {
-                    NavigationLink { AccountHoldingsPage(context: context) } label: { IconRow(icon: "briefcase", title: "当前持仓", sub: "同账户 · 有效估值与旧参考分开") }
-                    NavigationLink { AccountLedgerPage(context: context) } label: { IconRow(icon: "list.bullet.rectangle", title: "交易流水", sub: "逐笔来源、价格与费用") }
-                    NavigationLink { AccountReviewPage(context: context) } label: { IconRow(icon: "doc.text.magnifyingglass", title: "交易复盘", sub: "按本账户实际流水核对") }
-                    NavigationLink { AccountAdjustmentView(accountID: account.id) } label: { IconRow(icon: "square.and.arrow.down", title: "导入持仓校准", sub: "预览、现金选择与确认") }
-                    NavigationLink { AccountRiskReportView(accountID: account.id) } label: { IconRow(icon: "shield", title: "查看报告", sub: "含现金分母的账户风险") }
-                    NavigationLink { AccountSafetyReviewView(accountID: account.id) } label: { IconRow(icon: "checkmark.shield", title: "市场币种与安全核对") }
+                    NavigationLink { AccountHoldingsPage(context: context) } label: { CompactMenuRow(icon: "briefcase", title: "当前持仓", subtitle: "同账户 · 有效估值与旧参考分开") }
+                    NavigationLink { AccountLedgerPage(context: context) } label: { CompactMenuRow(icon: "list.bullet.rectangle", title: "交易流水", subtitle: "逐笔来源、价格与费用") }
+                    NavigationLink { AccountReviewPage(context: context) } label: { CompactMenuRow(icon: "doc.text.magnifyingglass", title: "交易复盘", subtitle: "按本账户实际流水核对") }
+                    NavigationLink { AccountAdjustmentView(accountID: account.id) } label: { CompactMenuRow(icon: "square.and.arrow.down", title: "导入持仓校准", subtitle: "预览、现金选择与确认") }
+                    NavigationLink { AccountRiskReportView(accountID: account.id) } label: { CompactMenuRow(icon: "shield", title: "查看报告", subtitle: "含现金分母的账户风险") }
                 }.buttonStyle(.plain)
                 NavigationLink("手动模拟买卖") { ManualTradingPage(context: context) }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表，不创建替代账户。") }
@@ -85,14 +89,21 @@ struct AccountHoldingsPage: View {
                         }.buttonStyle(.plain)
                         Text("每股成本 \(String(format: "%.3f", position.cost)) \(position.market.currencyCode)")
                         if let quote = vm.quotes[position.id], let price = QuoteValidation.currentPrice(quote) {
-                            Text("可展示市值 \(vm.accountMoney(price * Double(position.shares), account: account))")
+                            Text("有效市值 \(vm.accountMoney(price * Double(position.shares), account: account))").font(.headline)
+                            let difference = (price - position.cost) * Double(position.shares)
+                            if difference.isFinite { Text("现值与账面成本差 \(vm.accountMoney(difference, account: account))").font(.subheadline) }
+                            Text("这是当前持仓差额，不是账户期间收益。").font(.caption).foregroundStyle(.secondary)
                             PageEvidenceLine(sourceTime: DataFreshness.timeText(quote.quoteTime), fetchedAt: quote.fetchedAt)
                         } else {
                             Text("有效估值未覆盖，不能拿成本或旧参考补当前市值。").foregroundStyle(.secondary)
+                            if let quote = vm.quotes[position.id], quote.price.isFinite, quote.price > 0 {
+                                Text("旧参考 \(QuoteValidation.priceText(quote.price)) · \(DataFreshness.timeText(quote.quoteTime)) · 不进当前估值").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
-                NavigationLink("查看账户风险报告") { AccountRiskReportView(accountID: account.id) }
+                NavigationLink("组合风险 · 查看报告") { AccountRiskReportView(accountID: account.id) }.frame(minHeight: 44)
+                NavigationLink("导入持仓") { AccountAdjustmentView(accountID: account.id) }.buttonStyle(PrimaryPageButtonStyle())
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表。") }
         }
     }
@@ -102,12 +113,21 @@ struct AccountLedgerPage: View {
     @EnvironmentObject var vm: AppViewModel
     let context: AccountPageContext
     @State private var side = "全部"
+    @State private var category = "全部"
+    @State private var days = 7
     var body: some View {
         AppPage(title: "交易流水") {
             if let account = vm.accounts.first(where: { $0.id == context.accountID }) {
                 Text("\(account.name) · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")")
-                Picker("方向", selection: $side) { ForEach(["全部", "买入", "卖出"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
-                let records = account.trades.filter { side == "全部" || $0.side.contains(side == "买入" ? "买" : "卖") }
+                Picker("日期范围", selection: $days) { Text("近7日").tag(7); Text("近30日").tag(30); Text("全部日期").tag(0) }.pickerStyle(.segmented)
+                Picker("流水类别", selection: $category) { ForEach(["全部", "成交", "费用"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+                Picker("成交方向", selection: $side) { ForEach(["全部", "买入", "卖出"], id: \.self) { Text($0) } }.pickerStyle(.menu)
+                let records = account.trades.filter { trade in
+                    (side == "全部" || trade.side.contains(side == "买入" ? "买" : "卖")) &&
+                    (days == 0 || trade.createdAt >= Date().addingTimeInterval(-Double(days) * 86400)) &&
+                    (category != "费用" || trade.fee > 0)
+                }.sorted { $0.createdAt > $1.createdAt }
+                if category == "费用" { Text("显示有费用的原成交记录，不另造费用成交或重复计数。").font(.caption).foregroundStyle(.secondary) }
                 if records.isEmpty { DataStateView(state: .empty, title: "本筛选没有成交", detail: "校准审计不伪装成交，不补过去交易。") }
                 ForEach(records) { trade in
                     SpaceCard {
@@ -123,6 +143,7 @@ struct AccountLedgerPage: View {
                         }.font(.subheadline)
                     }
                 }
+                ShareLink(item: (["模拟流水 · \(account.name) · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")"] + records.map { "\($0.createdAt.formatted()) · \($0.side) · \($0.name) \($0.shares)股 · 成交额 \($0.amount) · 费用 \($0.fee) · 原因 \($0.reason)" }).joined(separator: "\n")) { Label("导出模拟流水", systemImage: "square.and.arrow.up") }.buttonStyle(PrimaryPageButtonStyle()).disabled(records.isEmpty)
                 let adjustments = vm.ledger?.state.audit.filter { $0.contains(account.id.uuidString) } ?? []
                 if !adjustments.isEmpty {
                     SpaceCard {
@@ -143,22 +164,41 @@ struct AccountReviewPage: View {
     @EnvironmentObject var vm: AppViewModel
     let context: AccountPageContext
     @State private var days = 7
+    @State private var selectedTrade = ""
     var now = Date()
     var body: some View {
         AppPage(title: "交易复盘") {
-            Picker("区间", selection: $days) { Text("近7日").tag(7); Text("近30日").tag(30); Text("全部").tag(0) }.pickerStyle(.segmented)
+            Picker("区间", selection: $days) { Text("周").tag(7); Text("月").tag(30); Text("单笔").tag(-1) }.pickerStyle(.segmented)
             if let account = vm.accounts.first(where: { $0.id == context.accountID }) {
-                let start = days == 0 ? Date.distantPast : now.addingTimeInterval(-Double(days) * 86400)
-                let selected = WeeklyLedger.trades(account, from: start, to: now.addingTimeInterval(1))
-                let reviewed = selectedAccount(account, trades: selected)
-                let prices = vm.quotes.compactMapValues { QuoteValidation.currentPrice($0) }
-                SpaceCard {
-                    Text(account.name).font(.title3.weight(.semibold))
-                    ForEach(TradeReview.summaryLines(accounts: [reviewed], currentPrices: prices), id: \.self) { Text($0) }
-                    if let fees = WeeklyLedger.fees(selected) { Text("区间费用：\(vm.accountMoney(fees, account: account))") }
-                    Text("方向对照不是策略收益；没有独立规则偏离审计就不生成次数。").font(.caption).foregroundStyle(.secondary)
+                if days == -1 {
+                    Picker("选择流水", selection: $selectedTrade) {
+                        Text("请选择一笔原流水").tag("")
+                        ForEach(account.trades.sorted { $0.createdAt > $1.createdAt }) { trade in Text("\(trade.createdAt.formatted(date: .abbreviated, time: .shortened)) \(trade.name) \(trade.side)").tag(trade.id.uuidString) }
+                    }.pickerStyle(.menu)
                 }
-                NavigationLink("查看对应流水") { AccountLedgerPage(context: context) }
+                let start = now.addingTimeInterval(-Double(max(0, days)) * 86400)
+                let selected = days == -1 ? account.trades.filter { $0.id.uuidString == selectedTrade } : WeeklyLedger.trades(account, from: start, to: now.addingTimeInterval(1))
+                let prices = vm.quotes.compactMapValues { QuoteValidation.currentPrice($0) }
+                let summary = TradeReview.summaryLines(accounts: [selectedAccount(account, trades: selected)], currentPrices: prices)
+                Text("\(account.name) · \(vm.accountSafety[account.id]?.currency ?? "币种待核对")").font(.headline)
+                SpaceCard {
+                    Label("这期做了什么", systemImage: "list.bullet.rectangle").font(.headline)
+                    Text("筛选内共\(selected.count)笔实际模拟流水").font(.title3)
+                    Text("买入\(selected.filter { $0.side.contains("买") }.count)笔 · 卖出\(selected.filter { $0.side.contains("卖") }.count)笔")
+                }
+                SpaceCard {
+                    Label("模拟结果与费用", systemImage: "chart.bar").font(.headline)
+                    if let fees = WeeklyLedger.fees(selected) { LabeledContent("本期记录费用", value: vm.accountMoney(fees, account: account)) }
+                    Text("没有完整期间成本与绩效基线时，不生成区间收益率或基准差。").font(.subheadline).foregroundStyle(.secondary)
+                    DisclosureGroup("按当前有效价做方向对照") { ForEach(summary, id: \.self) { Text($0).font(.subheadline) } }
+                }
+                SpaceCard {
+                    Label("下次复核什么", systemImage: "checklist").font(.headline)
+                    Text("独立规则偏离审计尚未建立，不能推断偏离次数。复核原流水的来源、时刻、费用和当时规则。")
+                    Text("买入后价格变高或卖出后变低只是方向对照，不是策略盈利。").font(.caption).foregroundStyle(.secondary)
+                }
+                NavigationLink("查看关联流水") { AccountLedgerPage(context: context) }.frame(minHeight: 44)
+                ShareLink(item: (["模拟复盘 · \(account.name)", "样本\(selected.count)笔", "费用 \(WeeklyLedger.fees(selected).map { vm.accountMoney($0, account: account) } ?? "未知")", "无独立规则偏离审计，不生成收益率或偏离次数。"] + summary).joined(separator: "\n")) { Label("导出复盘报告", systemImage: "square.and.arrow.up") }.buttonStyle(PrimaryPageButtonStyle()).disabled(selected.isEmpty)
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表。") }
         }
     }

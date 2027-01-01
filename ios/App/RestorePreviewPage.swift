@@ -6,17 +6,20 @@ struct RestorePreviewPage: View {
     let plan: LedgerRestorePlan
     let confirm: () -> Void
     let cancel: () -> Void
+    @State private var overwriteAcknowledged = false
     var body: some View {
         AppPage(title: "恢复预览") {
             SpaceCard {
                 CardTitle(title: "核对备份", sub: "v\(payload.version) · \(payload.exportedAt.formatted())")
                 Text(plan.mode == "merge" ? "合并：同ID账户冲突拒绝" : "覆盖：保留已知安全边界")
                 if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes) {
-                    count("账户", vm.accounts.count, next.accounts.count)
-                    count("自选", vm.watchlist.count, next.watchlist.count)
-                    count("独立持仓", vm.holdings.count, next.holdings.count)
-                    count("价格提醒", vm.priceAlerts.count, next.priceAlerts.count)
-                    count("提醒记录", vm.reminders.count, next.reminders.count)
+                    VStack(spacing: 0) {
+                        count("账户", vm.accounts.count, next.accounts.count)
+                        count("自选", vm.watchlist.count, next.watchlist.count)
+                        count("独立持仓", vm.holdings.count, next.holdings.count)
+                        count("价格提醒", vm.priceAlerts.count, next.priceAlerts.count)
+                        count("提醒记录", vm.reminders.count, next.reminders.count)
+                    }
                     ForEach(next.accounts) { account in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(account.name).font(.headline)
@@ -33,8 +36,9 @@ struct RestorePreviewPage: View {
                         Text("原账已有变化，请取消后重新预览。当前数据保持原样。")
                             .foregroundStyle(Color.warningGPT)
                     }
+                    if plan.mode == "replace" { Toggle("我已备份当前数据，理解覆盖会替换业务内容；安全边界与提醒完成记录仍保留", isOn: $overwriteAcknowledged).font(.subheadline) }
                     Button("确认按所选方式恢复", action: confirm).buttonStyle(PrimaryPageButtonStyle())
-                        .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision)
+                        .frame(minHeight: 44).disabled(vm.ledger?.state.revision != plan.baseRevision || (plan.mode == "replace" && !overwriteAcknowledged))
                 } else { Text("预览数据无效，不允许恢复。") }
                 Button("取消，保留当前数据", action: cancel).frame(minHeight: 44)
             }

@@ -88,26 +88,27 @@ enum HoldingImport {
             for label in ["持仓股数", "持仓数量", "股数", "数量", "持仓", "可用"] {
                 guard let range = line.range(of: label) else { continue }
                 let tail = String(line[range.upperBound...])
-                if let n = firstNumber(in: tail), n > 0, n == n.rounded() {
+                if let n = firstNumber(in: tail), n > 0, n < Double(Int.max), n == n.rounded() {
                     return String(Int(n))
                 }
             }
-            if let m = line.range(of: #"[0-9][0-9,]*\s*股"#, options: .regularExpression) {
-                let digits = line[m].filter { $0.isNumber }
-                if let n = Int(digits), n > 0 { return String(n) }
+            if let m = line.range(of: #"[+-]?[0-9][0-9,]*\s*股"#, options: .regularExpression),
+               let n = firstNumber(in: String(line[m])), n > 0, n < Double(Int.max), n == n.rounded() {
+                return String(Int(n))
             }
         }
         return nil
     }
 
     static func firstNumber(in text: String) -> Double? {
-        guard let m = text.range(of: #"[0-9][0-9,]*(\.[0-9]+)?"#, options: .regularExpression)
+        guard let m = text.range(of: #"[+-]?[0-9][0-9,]*(\.[0-9]+)?"#, options: .regularExpression)
         else { return nil }
-        return Double(text[m].replacingOccurrences(of: ",", with: ""))
+        guard let value = Double(text[m].replacingOccurrences(of: ",", with: "")), value.isFinite else { return nil }
+        return value
     }
 
     private static func trimNumber(_ n: Double) -> String {
-        n == n.rounded() ? String(Int(n)) : String(format: "%g", n)
+        n.isFinite && n >= 0 && n < Double(Int.max) && n == n.rounded() ? String(Int(n)) : String(format: "%g", n)
     }
 
     /// 导入校验：代码与市场匹配、股数正整数、成本价为正；非法返回原因拒绝导入

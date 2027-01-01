@@ -47,11 +47,14 @@ final class PriceAlertRuleTests: XCTestCase {
         XCTAssertFalse(PriceAlertEngine.evaluate(alert: restarted.priceAlerts[0], price: 101, freshAndTrusted: true).triggered)
         var old = restarted.makeBackup(theme: "")
         old.ledger?.priceAlerts[0].enabled = true; old.ledger?.priceAlerts[0].armed = true
-        old.ledger?.priceAlerts[0].triggerCount = 0; old.ledger?.priceAlerts[0].repeatMode = "repeat"
+        old.ledger?.priceAlerts[0].triggerCount = 0
         let plan = try restarted.previewRestore(old, mode: "replace")
         XCTAssertTrue(restarted.confirmRestore(plan))
         XCTAssertEqual(restarted.priceAlerts[0].repeatMode, "once")
         XCTAssertFalse(restarted.priceAlerts[0].enabled); XCTAssertFalse(restarted.priceAlerts[0].armed)
         XCTAssertEqual(restarted.priceAlerts[0].triggerCount, 1)
+        var conflicting = restarted.makeBackup(theme: "")
+        conflicting.ledger?.priceAlerts[0].repeatMode = "repeat"
+        XCTAssertThrowsError(try restarted.previewRestore(conflicting, mode: "replace"), "同ID规则内容冲突不得静默重设")
     }
 }

@@ -1101,11 +1101,8 @@ struct HomeView: View {
     var body: some View {
         let t = AppTheme.current(raw)
         let digest = digestInput
-        let headlines = TodayDigest.headlines(digest)
-        let glance = Array(vm.watchlist.filter { $0.market == glanceMarket }.prefix(3))
-        let total = vm.aggregateAccountValue
-        let principal = vm.accounts.reduce(0) { $0 + $1.principal }
-        let pnl = Double.nan
+        let headlines = vm.refreshingQuotes && vm.quotes.isEmpty ? [] : TodayDigest.headlines(digest)
+        let glance = Array(vm.watchlist.filter { $0.market == glanceMarket }.prefix(2))
         NavigationStack {
             PageScroll {
                 // 顶部照稿：日期大字 + 市场状态胶囊 + 行情时间，无空标题
@@ -1120,9 +1117,8 @@ struct HomeView: View {
                             .background(t.infoBg).clipShape(Capsule())
                         Spacer()
                     }
-                    Text("来源时间 \(DataFreshness.timeText(vm.quoteTime)) · 最近抓取 \(DataFreshness.timeText(vm.updatedAt))")
+                    Text(vm.refreshingQuotes && vm.quotes.isEmpty ? "正在获取行情时间…" : "来源时间 \(DataFreshness.timeText(vm.quoteTime)) · 最近抓取 \(DataFreshness.timeText(vm.updatedAt))")
                         .font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                    if vm.refreshingQuotes && vm.quotes.isEmpty { LoadingCards() }
                 }
                 .padding(.top, 4)
 
@@ -1139,7 +1135,7 @@ struct HomeView: View {
                         }
                         if headlines.isEmpty {
                             IconRow(icon: vm.refreshingQuotes ? "clock" : "checkmark.circle", title: vm.refreshingQuotes ? "正在获取今日资料" : "今天没有待处理事项",
-                                    sub: "行情截至 \(DataFreshness.timeText(vm.quoteTime))", chevron: false)
+                                    sub: vm.refreshingQuotes ? "正在更新，请稍候；未取得数据不填数值" : "行情截至 \(DataFreshness.timeText(vm.quoteTime))", chevron: false)
                         }
                     }
                     if vm.reminders.contains(where: { !$0.read }) {
@@ -1151,9 +1147,8 @@ struct HomeView: View {
                     }
                     Divider().overlay(t.border)
                     Button { showDigestDetail.toggle() } label: {
-                        IconRow(icon: "list.bullet.rectangle", title: showDigestDetail ? "收起依据" : "查看依据",
-                                sub: "大盘 · 成交 · 板块 · 信号 · 盈亏 · 大事",
-                                chevron: !showDigestDetail)
+                        HStack { Label(showDigestDetail ? "收起依据" : "查看依据", systemImage: "list.bullet.rectangle"); Spacer(); Image(systemName: "chevron.right") }
+                            .font(.subheadline).frame(minHeight: 44)
                     }.buttonStyle(.plain)
                     if showDigestDetail {
                         ForEach(TodayDigest.sections(digest)) { section in
@@ -1198,6 +1193,8 @@ struct HomeView: View {
                             }
                         }
                         HStack(spacing: 6) {
+                            if vm.refreshingQuotes && vm.quotes.isEmpty { ProgressView(); Text("正在更新，请稍候").font(UIStyle.secondaryFont).foregroundStyle(t.dim) }
+                            else {
                             Image(systemName: vm.quotesStale ? "exclamationmark.circle" : "checkmark.circle")
                                 .foregroundStyle(vm.quotesStale ? t.warningText : t.dim)
                             Text(vm.quotesStale ? "有行情不够新，相关信号和模拟已暂停"
@@ -1205,6 +1202,7 @@ struct HomeView: View {
                                 .font(UIStyle.secondaryFont)
                                 .foregroundStyle(vm.quotesStale ? t.warningText : t.dim)
                                 .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }
@@ -1216,17 +1214,11 @@ struct HomeView: View {
                         IconRow(icon: "chart.bar", title: "还没有模拟账户",
                                 sub: "去模拟页新建一个跑几周", chevron: false)
                     } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("各账户独立币种估值").font(UIStyle.secondaryFont).foregroundStyle(t.dim)
-                            Text("人民币与港币分别列示，不合并相加")
-                                .font(UIStyle.bodySemibold)
-                            Text("绩效待建立基线；校准前区间不可比")
-                                .font(UIStyle.bodySemibold).foregroundStyle(t.changeColor(pnl))
-                        }
+                        Text("CNY与HKD逐户列示；期间绩效待建立基线").font(.caption).foregroundStyle(t.dim)
                         Divider().overlay(t.border)
                         VStack(spacing: 0) {
                             ForEach(Array(vm.accounts.enumerated()), id: \.element.id) { i, a in
-                                let v = vm.accountValue(a); let p = Double.nan
+                                let v = vm.accountValue(a)
                                 if i > 0 { Divider().overlay(t.border) }
                                 Button { tab = 3 } label: {
                                     HStack(spacing: 12) {
@@ -1243,9 +1235,9 @@ struct HomeView: View {
                                         }
                                         Spacer(minLength: 8)
                                         VStack(alignment: .trailing, spacing: 2) {
-                                            Text(vm.accountMoney(v, account: a)).font(.system(size: 17, weight: .semibold).monospacedDigit())
-                                            Text("绩效待建立基线；校准前区间不可比")
-                                                .font(UIStyle.secondaryFont).foregroundStyle(t.changeColor(p))
+                                            if vm.refreshingQuotes && !a.positions.isEmpty && !v.isFinite {
+                                                RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.12)).frame(width: 110, height: 22).accessibilityLabel("正在获取账户估值")
+                                            } else { Text(vm.accountMoney(v, account: a)).font(.system(size: 17, weight: .semibold).monospacedDigit()) }
                                         }
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 14, weight: .semibold)).foregroundStyle(t.dim)
@@ -1484,6 +1476,11 @@ struct QuoteRow: View {
                     Text("—").font(UIStyle.priceFont)
                     Text("数据过期/时间未知").font(UIStyle.metaFont).foregroundStyle(t.warningText)
                 }
+            } else if vm.refreshingQuotes {
+                VStack(alignment: .trailing, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.12)).frame(width: 90, height: 24)
+                    RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.12)).frame(width: 60, height: 18)
+                }.accessibilityLabel("正在获取行情，尚无新价格")
             } else { Text("暂无行情").font(UIStyle.secondaryFont).foregroundStyle(t.dim) }
         }
         .frame(minHeight: UIStyle.quoteRowMinHeight)
@@ -2170,30 +2167,36 @@ struct LegacyIntlView: View {
 /// 财经快讯单独一页（原堆在消息面入口页下方）
 struct FlashNewsView: View {
     @EnvironmentObject var vm: AppViewModel
-    @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
-    @AppStorage("appAppearanceGPT") private var appearancePreference = ""
-    @AppStorage("appAccentGPT") private var accentPreference = ""
+    @State private var relatedOnly = false
+    private var items: [NewsItem] {
+        vm.news.filter { item in !relatedOnly || vm.watchlist.contains { stock in
+            item.title.contains(stock.code) || (!stock.name.isEmpty && item.title.contains(stock.name)) ||
+            (item.body ?? "").contains(stock.code) || (!stock.name.isEmpty && (item.body ?? "").contains(stock.name))
+        } }
+    }
     var body: some View {
-        let t = AppTheme.current(raw)
-        PageScroll {
-            SpaceCard {
-                CardTitle(title: "财经快讯", sub: "东财专题（延迟）")
-                if let note = vm.newsNote {
-                    Text(note).font(.caption).foregroundStyle(Color.warningGPT)
-                } else if vm.news.isEmpty { Text("暂无快讯（还没有数据），下拉刷新").foregroundStyle(t.dim) }
-                ForEach(vm.news) { n in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(n.title)
-                        if !n.time.isEmpty { Text(n.time).font(.caption).foregroundStyle(t.dim) }
+        AppPage(title: "财经快讯") {
+            Toggle("仅看与自选相关", isOn: $relatedOnly).frame(minHeight: 44)
+            if relatedOnly { Text("按名称或代码原文匹配，可能漏报；不判定对股价的影响。").font(.caption).foregroundStyle(.secondary) }
+            if let note = vm.newsNote { DataStateView(state: .failed, title: "本次快讯更新未完成", detail: note) }
+            ForEach(items) { item in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(Color.secondary).padding(.top, 8).accessibilityHidden(true)
+                    SpaceCard {
+                        Text(item.time.isEmpty ? "来源时间未提供" : item.time).font(.caption).foregroundStyle(.secondary)
+                        Text(item.title).font(.headline).lineLimit(2)
+                        if let body = item.body, !body.isEmpty { Text(body).font(.subheadline).lineLimit(2) }
+                        HStack {
+                            Text(item.source.isEmpty ? "来源未注明" : item.source).font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            if let url = URL(string: item.url), ["https", "http"].contains(url.scheme ?? "") { Link("查看原文", destination: url).font(.subheadline).frame(minHeight: 44) }
+                        }
                     }
-                    .padding(.vertical, 4)
                 }
             }
-        }
-        .navigationTitle("财经快讯")
-        .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await vm.refresh() }
-        .task { if vm.news.isEmpty { await vm.refresh() } }
+            if items.isEmpty { DataStateView(state: .empty, title: "此范围暂无可展示快讯", detail: "只说明已取得资料，不断言市场没有新消息。") }
+            Button("刷新本页快讯") { Task { await vm.refresh() } }.buttonStyle(PrimaryPageButtonStyle())
+        }.refreshable { await vm.refresh() }.task { if vm.news.isEmpty { await vm.refresh() } }
     }
 }
 
@@ -2208,9 +2211,11 @@ struct AnnouncementsView: View {
     @State private var note: String? = nil
     @State private var loading = false
     @State private var market: StockMarket = .a
+    init(initialItems: [(stock: StockRef, item: NewsItem)] = []) { _items = State(initialValue: initialItems) }
     var body: some View {
         AppPage(title: "自选公告") {
             Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
+            HStack { Text("与我相关").font(.subheadline.weight(.semibold)).foregroundStyle(Color.blue); Spacer(); Button("全部（未接入）") {}.disabled(true) }.frame(minHeight: 44)
             Text("与自选相关的公告；全市场公告列表尚未接入，不把自选记录当全部公告。")
                 .font(.caption).foregroundStyle(.secondary)
             if market == .hk {

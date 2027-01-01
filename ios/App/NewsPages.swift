@@ -126,6 +126,7 @@ struct WeeklyReviewPage: View {
             Text("费用直接取本账户逐笔流水；校准审计不是成交，未计入成交数或收益。").font(.caption).foregroundStyle(.secondary)
             NavigationLink("查看流水") { AccountLedgerPage(context: AccountPageContext(accountID: account.id)) }
         }
+        ShareLink(item: "模拟周报 · \(account.name) · 最近7日\n保留成交 \(trades.count)笔\n费用 \(WeeklyLedger.fees(trades).map { vm.accountMoney($0, account: account) } ?? "未知")\n缺少期初期末净值及资金流基线，不生成收益率；尚无研究活动与规则偏离日志。") { Label("导出周报", systemImage: "square.and.arrow.up") }.buttonStyle(PrimaryPageButtonStyle())
         if trades.isEmpty { DataStateView(state: .empty, title: "本区间没有保留成交", detail: "不以当前信号补造历史交易。") }
         else {
             SpaceCard {

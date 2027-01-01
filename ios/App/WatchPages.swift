@@ -89,23 +89,32 @@ struct SearchWatchPage: View {
             Picker("市场", selection: $market) { Text("A股").tag(StockMarket.a); Text("港股").tag(StockMarket.hk) }.pickerStyle(.segmented)
             Button(busy ? "搜索中…" : "搜索") { Task { await search() } }.buttonStyle(PrimaryPageButtonStyle()).disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty).frame(minHeight: 48)
             Label("先核对市场和代码", systemImage: "exclamationmark.circle")
-            ForEach(results.filter { $0.market == market }) { stock in
+            if !results.filter({ $0.market == market }).isEmpty {
                 SpaceCard {
-                    Text(stock.name).font(.headline)
-                    Text("\(stock.displayCode) · \(stock.market.badge)")
+                    Text("搜索结果").font(.headline)
+                    ForEach(results.filter { $0.market == market }) { stock in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(stock.name).font(.headline)
+                                Text("\(stock.displayCode) · \(stock.market.badge)").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            let already = vm.watchlist.contains { $0.id == stock.id }
+                            Button(already ? "已添加" : "加入") {
+                                if vm.commitLedger(change: { state in
+                                    guard !state.watchlist.contains(where: { $0.id == stock.id }) else { return }
+                                    state.watchlist.append(stock)
+                                }) { note = "已加入自选" } else { note = vm.ledgerError ?? "未添加" }
+                            }.disabled(already || vm.ledger == nil).buttonStyle(.borderedProminent).frame(minHeight: 48)
+                        }
+                        Divider()
+                    }
                     Text(source).font(.caption).foregroundStyle(.secondary)
-                    let already = vm.watchlist.contains { $0.id == stock.id }
-                    Button(already ? "已添加" : "加入") {
-                        if vm.commitLedger(change: { state in
-                            guard !state.watchlist.contains(where: { $0.id == stock.id }) else { return }
-                            state.watchlist.append(stock)
-                        }) { note = "已加入自选" } else { note = vm.ledgerError ?? "未添加" }
-                    }.disabled(already || vm.ledger == nil).buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
                 }
             }
             if !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(.secondary) }
             Text("代码可本地解析；名称搜索仅使用既有专题服务，结果需手动核对，不自动加入。").font(.caption).foregroundStyle(.secondary)
-            Button("完成") { dismiss() }.buttonStyle(.bordered).frame(minHeight: 48)
+            Button("完成") { dismiss() }.buttonStyle(PrimaryPageButtonStyle())
         }
     }
     @MainActor private func search() async {

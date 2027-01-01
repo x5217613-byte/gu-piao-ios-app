@@ -3,6 +3,14 @@ import XCTest
 
 @MainActor
 final class ImportPageSafetyTests: XCTestCase {
+    func testUntrustedOCRNumbersNeverTrapOrLoseNegativeSign() {
+        XCTAssertNil(HoldingImport.labeledShares(in: ["股数 -100"]))
+        XCTAssertNil(HoldingImport.labeledShares(in: ["-100股"]))
+        XCTAssertNil(HoldingImport.labeledNumber(in: ["成本价 -12.3"], labels: ["成本价"]))
+        XCTAssertNil(HoldingImport.labeledShares(in: ["股数 99999999999999999999999999999999999999999"]))
+        XCTAssertNil(HoldingImport.firstNumber(in: String(repeating: "9", count: 500)))
+        XCTAssertEqual(HoldingImport.labeledShares(in: ["股数 1,000"]), "1000")
+    }
     func testUTF8BOMAndLeadingZeroCodesPreserveMarket() throws {
         let rows = try HoldingImportParser.parse("\u{FEFF}code,shares,cost\r\n00700,100,300.5\r\n", market: .hk)
         XCTAssertEqual(rows.count, 1)

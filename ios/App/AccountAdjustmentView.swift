@@ -1,5 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import PhotosUI
+import UIKit
 
 struct AccountAdjustmentView: View {
     @EnvironmentObject var vm: AppViewModel
@@ -12,6 +14,10 @@ struct AccountAdjustmentView: View {
     @State private var plan: LedgerRestorePlan?
     @State private var message = ""
     @State private var showFile = false
+    @State private var source = "csv"
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var previewImages: [UIImage] = []
+    @State private var recognizing = false
     var body: some View {
         NavigationStack(path: $path) {
         AppPage(title: "持仓导入 · 选择资料") {
@@ -20,16 +26,23 @@ struct AccountAdjustmentView: View {
                 CardTitle(title: "导入来源", sub: "记账持仓校准 · 不生成成交")
                 Text("目标：\(vm.accounts.first { $0.id == accountID }?.name ?? "未知账户") · \(vm.accountSafety[accountID]?.currency ?? "币种待核对")")
                 Text("仅记账持仓校准，不生成成交，不改本金，不猜测外部流入。旧独立持仓不会自动搬入。")
-                Label("截图本地识别暂不提供", systemImage: "photo")
-                Text("本入口只接已验证的CSV校准；不上传截图。可使用下方模板逐项填写。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("选择本地CSV文件") { showFile = true }.frame(minHeight: 44)
-                Text("每行代码,股数,每股成本；仅支持1MB内UTF-8。图片识别不在此入口提供。")
-                    .font(.caption).foregroundStyle(.secondary)
-                TextEditor(text: $csv).frame(minHeight: 130).accessibilityLabel("持仓CSV文本")
-                Button("下一步：逐只核对") { parse(); if !rows.isEmpty { path.append(.review) } }
+                PhotosPicker(selection: $photoItems, maxSelectionCount: 3, matching: .images) {
+                    CompactMenuRow(icon: "viewfinder", title: "截图本地识别", subtitle: "Vision本地处理，图片和文字不上传")
+                }.disabled(recognizing)
+                Button { showFile = true } label: { CompactMenuRow(icon: "doc.text", title: "CSV文件", subtitle: "UTF-8模板：代码、股数、每股成本") }.buttonStyle(.plain).disabled(recognizing)
+                if recognizing { ProgressView("正在本地识别，尚未写账…") }
+                if source == "image", !previewImages.isEmpty {
+                    ScrollView(.horizontal) { HStack { ForEach(Array(previewImages.enumerated()), id: \.offset) { _, image in Image(uiImage: image).resizable().scaledToFit().frame(width: 70, height: 92).clipShape(RoundedRectangle(cornerRadius: 8)) } } }
+                    Text("本地识别到\(rows.count)项；数量或成本不明会留待修改，不拿现价代替成本。").font(.caption).foregroundStyle(.secondary)
+                }
+                DisclosureGroup("手工填写或查看CSV") {
+                    Text("每行代码,股数,每股成本；仅支持1MB内UTF-8。").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $csv).frame(minHeight: 110).accessibilityLabel("持仓CSV文本").disabled(recognizing)
+                        .onChange(of: csv) { _ in source = "csv"; rows = []; previewImages = [] }
+                }
+                Button("下一步：逐只核对") { if source == "csv" { parse() }; if !rows.isEmpty { path.append(.review) } }
                     .buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 44)
-                    .disabled(csv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(recognizing || (source == "csv" ? csv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : rows.isEmpty))
                 if !message.isEmpty { Text(message).accessibilityIdentifier("adjustment-message") }
             }
         }
@@ -50,7 +63,7 @@ struct AccountAdjustmentView: View {
                     AccountAdjustmentConfirmPage(accountID: accountID, rows: rows, cashChoice: cashChoice, plan: plan) {
                         if vm.confirmRestore(plan) {
                             message = "校准已保存，不生成成交"
-                            self.plan = nil; rows = []; csv = ""; path.removeAll()
+                            self.plan = nil; rows = []; csv = ""; previewImages = []; source = "csv"; path.removeAll()
                         } else { message = vm.ledgerError ?? "保存结果未确认；保留同一计划，可重试" }
                     } cancel: { self.plan = nil; path.removeLast() }
                     if !message.isEmpty { Text(message).font(.subheadline).foregroundStyle(.secondary) }
@@ -61,15 +74,33 @@ struct AccountAdjustmentView: View {
             guard case .success(let url) = result else { message = "已取消，未写入"; return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url), data.count <= 1048576,
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1048576,
+                  let data = try? Data(contentsOf: url), data.count <= 1048576,
                   let text = String(data: data, encoding: .utf8) else { message = "文件无法读取；仅支持1MB内UTF-8模板CSV"; return }
-            csv = text; rows = []; plan = nil
+            source = "csv"; csv = text; rows = []; plan = nil; previewImages = []
             message = "已读入本地文件，尚未写账；请解析并核对"
         }
         .onChange(of: csv) { _ in plan = nil }
         .onChange(of: cashChoice) { _ in plan = nil }
         .onChange(of: cash) { _ in plan = nil }
+        .onChange(of: photoItems) { items in if !items.isEmpty { Task { await recognize(items) } } }
         }
+    }
+    @MainActor private func recognize(_ items: [PhotosPickerItem]) async {
+        recognizing = true; source = "image"; rows = []; previewImages = []; plan = nil; message = ""
+        defer { recognizing = false; photoItems = [] }
+        var lines: [String] = []
+        for item in items {
+            guard let data = try? await item.loadTransferable(type: Data.self), data.count <= 8 * 1024 * 1024,
+                  let image = UIImage(data: data) else { message = "部分图片无法读取或超过8MB；请核对资料完整性"; continue }
+            previewImages.append(image); lines += await WatchlistOCR.recognize(image)
+        }
+        let candidates = HoldingImport.parse(lines: lines, existingIds: Set(vm.accounts.first { $0.id == accountID }?.positions.map(\.id) ?? []))
+        rows = candidates.map { candidate in
+            HoldingAdjustmentRow(position: Position(code: candidate.code, name: candidate.name, shares: Int(candidate.sharesText) ?? 0, cost: Double(candidate.costText) ?? 0, market: candidate.market))
+        }
+        if rows.isEmpty { message = "没有可核对的持仓项。可换清晰截图或改用CSV；未写入账户。" }
+        else if message.isEmpty { message = "识别仅是候选。下一步逐项核对市场、代码、股数和成本；尚未写入。" }
     }
     private func parse() {
         plan = nil
@@ -96,7 +127,9 @@ struct AccountAdjustmentReviewPage: View {
                 CardTitle(title: "逐项核对", sub: "目标账户市场币种明确后才能生成计划")
                 Text(vm.accounts.first { $0.id == accountID }?.name ?? "账户不存在")
                 ForEach($rows) { $row in
+                    let rowID = row.id
                     HoldingAdjustmentRowEditor(row: $row)
+                    Button("不导入此项", role: .destructive) { rows.removeAll { $0.id == rowID } }.frame(minHeight: 44)
                 }
             }
             SpaceCard {
@@ -133,6 +166,8 @@ struct AccountAdjustmentConfirmPage: View {
                 SpaceCard {
                     CardTitle(title: "确认变更", sub: account.name)
                     Text("币种 \(next.safety[accountID]?.currency ?? "待核对") · 持仓 \(account.positions.count) 只")
+                    let existing = Set(vm.accounts.first { $0.id == accountID }?.positions.map(\.id) ?? [])
+                    Text("新增 \(rows.filter { $0.action != "skip" && !existing.contains($0.position.id) }.count)只 · 合并 \(rows.filter { $0.action == "merge" && existing.contains($0.position.id) }.count)只 · 替换 \(rows.filter { $0.action == "replace" && existing.contains($0.position.id) }.count)只 · 跳过 \(rows.filter { $0.action == "skip" }.count)只")
                     Text("现金：\(vm.accountMoney(vm.accounts.first { $0.id == accountID }?.cash ?? 0, account: account)) → \(vm.accountMoney(account.cash, account: account))")
                     Text(cashChoice == "keep" ? "已选择：保留现有现金" : "已选择：填写新现金余额（独立现金校准审计）")
                     ForEach(rows) { row in
@@ -174,16 +209,19 @@ private struct HoldingAdjustmentRowEditor: View {
     @Binding var row: HoldingAdjustmentRow
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(row.position.market == .hk ? "港股 · HKD" : "A股 · CNY").font(.subheadline)
-            TextField("证券代码", text: $row.position.code).keyboardType(.numberPad)
-            TextField("股数", value: $row.position.shares, format: .number).keyboardType(.numberPad)
-            TextField("每股成本", value: $row.position.cost, format: .number).keyboardType(.decimalPad)
+            Picker("市场币种", selection: $row.position.market) { Text("A股 · CNY").tag(StockMarket.a); Text("港股 · HKD").tag(StockMarket.hk) }.pickerStyle(.segmented)
+            TextField("证券名称", text: $row.position.name)
+            LabeledContent("代码") { TextField("证券代码", text: $row.position.code).keyboardType(.numberPad) }
+            LabeledContent("股数（股）") { TextField("股数", value: $row.position.shares, format: .number).keyboardType(.numberPad) }
+            LabeledContent("每股成本") { TextField("每股成本", value: $row.position.cost, format: .number).keyboardType(.decimalPad) }
             Picker("重复项处理", selection: $row.action) {
                 Text("合并").tag("merge"); Text("替换").tag("replace"); Text("跳过").tag("skip")
             }.pickerStyle(.segmented)
             Toggle("已核对市场、代码、股数、成本和处理方式", isOn: $row.reviewed)
         }.textFieldStyle(.roundedBorder).padding(.vertical, 8)
         .onChange(of: row.position.code) { _ in row.reviewed = false; row.position.name = row.position.code }
+        .onChange(of: row.position.name) { _ in row.reviewed = false }
+        .onChange(of: row.position.market) { _ in row.reviewed = false }
         .onChange(of: row.position.shares) { _ in row.reviewed = false }
         .onChange(of: row.position.cost) { _ in row.reviewed = false }
         .onChange(of: row.action) { _ in row.reviewed = false }

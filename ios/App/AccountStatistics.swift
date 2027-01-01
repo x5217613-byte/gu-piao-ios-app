@@ -45,7 +45,7 @@ struct AccountRiskReportView: View {
     @EnvironmentObject var vm: AppViewModel
     let accountID: UUID
     var body: some View {
-        Form {
+        AppPage(title: "组合风险") {
             if let account = vm.accounts.first(where: { $0.id == accountID }),
                vm.accountSafety[accountID]?.migration == .confirmed,
                let currency = vm.accountSafety[accountID]?.currency,
@@ -53,27 +53,56 @@ struct AccountRiskReportView: View {
                    StatisticHolding(code: p.code, shares: p.shares, currency: p.market.currencyCode,
                        currentPrice: QuoteValidation.currentPrice(vm.quotes[p.id]))
                })) {
-                Section(account.name) {
-                    Text("\(currency) · 现金 \(value.cash)")
-                    Text("有效报价覆盖 \(value.pricedCount)/\(value.totalCount) 只（按只数，不是市值覆盖率）")
-                    if let equity = value.equity {
-                        Text("总资产 \(equity)；现金已计入分母")
-                        Text("持仓占比 \(value.positionWeightPct.map { String(format: "%.1f%%", $0) } ?? "—")")
-                        Text("一起跌5%情景：\(value.scenarioDrop5 ?? 0) \(currency)，总资产约-\(value.scenarioDrop5Pct.map { String(format: "%.1f%%", $0) } ?? "—")，不是预测")
-                    } else {
-                        Text("总资产待完整估值；已知资产下限 \(account.cash + value.knownMarketValue)，不拿成本或旧参考补缺价")
+                Text("\(account.name) · \(currency)").font(.headline)
+                Text("有效报价覆盖 \(value.pricedCount)/\(value.totalCount) 只（按只数）").font(.caption).foregroundStyle(.secondary)
+                if let equity = value.equity, equity > 0 {
+                    let ordered = account.positions.sorted { a, b in
+                        (QuoteValidation.currentPrice(vm.quotes[a.id]) ?? 0) * Double(a.shares) > (QuoteValidation.currentPrice(vm.quotes[b.id]) ?? 0) * Double(b.shares)
                     }
-                    Text("绩效待建立基线；校准前区间不可比")
+                    SpaceCard {
+                        if let top = ordered.first, let price = QuoteValidation.currentPrice(vm.quotes[top.id]) {
+                            Text("单股最高占总资产 \(String(format: "%.1f%%", price * Double(top.shares) / equity * 100))").font(.title2.weight(.semibold))
+                            Text(top.name).foregroundStyle(.secondary)
+                        } else { Text("当前空仓，资产为现金").font(.headline) }
+                        Text("总资产 \(vm.accountMoney(equity, account: account))；现金已计入分母").font(.subheadline)
+                    }
+                    SpaceCard {
+                        Text("集中度 · 同一账户").font(.headline)
+                        ForEach(ordered) { position in
+                            if let price = QuoteValidation.currentPrice(vm.quotes[position.id]) {
+                                let fraction = price * Double(position.shares) / equity
+                                HStack { Text(position.name); Spacer(); Text(String(format: "%.1f%%", fraction * 100)).monospacedDigit() }
+                                ProgressView(value: min(1, max(0, fraction))).tint(.blue)
+                            }
+                        }
+                        LabeledContent("现金", value: "\(String(format: "%.1f%%", account.cash / equity * 100)) · \(vm.accountMoney(account.cash, account: account))")
+                    }
+                    SpaceCard {
+                        Text("假设全部持仓一起下跌").font(.headline)
+                        ForEach([5, 10], id: \.self) { drop in
+                            let loss = value.knownMarketValue * Double(drop) / 100
+                            LabeledContent("下跌\(drop)%", value: "−\(vm.accountMoney(loss, account: account))")
+                            Text("总资产约 −\(String(format: "%.1f%%", loss / equity * 100))").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Text("只改变持仓价格，现金不变；未计额外交易费用。这是情景测算，不是未来概率或预测。") .font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
+                    SpaceCard {
+                        Text("总资产待完整有效估值").font(.headline)
+                        Text("已知资产下限 \(vm.accountMoney(account.cash + value.knownMarketValue, account: account))")
+                        Text("不拿成本或旧报价补缺价，不计算精确集中度。").foregroundStyle(.secondary)
+                    }
                 }
-                Section("原报价参考（不进当前估值）") {
+                DisclosureGroup("原报价参考 · 不进当前估值") {
                     ForEach(account.positions) { p in
                         if let quote = vm.quotes[p.id], QuoteValidation.currentPrice(quote) == nil {
                             Text("\(p.code) · \(QuoteValidation.priceText(quote.price)) · \(DataFreshness.timeText(quote.quoteTime))")
                         }
                     }
                 }
-            } else { Text("账户市场币种待核对或原账异常，不能合计估值") }
-        }.navigationTitle("账户风险报告")
+                NavigationLink("查看对应账户") { AccountDetailPage(context: AccountPageContext(accountID: account.id)) }.buttonStyle(PrimaryPageButtonStyle())
+            } else { DataStateView(state: .empty, title: "账户市场币种待核对", detail: "原账异常或币种未明时不能合计估值。") }
+        }
     }
 }
 
