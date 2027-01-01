@@ -70,19 +70,18 @@ struct AccountAdjustmentView: View {
                             cashChoice: cashChoice, newCash: Double(cash))
                         confirmationPlan = plan
                         confirmationRows = rows; confirmationCashChoice = cashChoice
-                        path.append(.confirm)
+                        if let plan { path.append(.confirm(ImportConfirmationSnapshot(plan: plan, rows: rows, cashChoice: cashChoice))) }
                     } catch { plan = nil; message = "未生成计划：核对币种、数值、现金选择及重复行" }
                 } message: { message }
-            case .confirm:
-                if let plan = confirmationPlan {
-                    AccountAdjustmentConfirmPage(accountID: accountID, rows: confirmationRows, cashChoice: confirmationCashChoice, plan: plan) {
+            case .confirm(let snapshot):
+                let plan = snapshot.plan
+                    AccountAdjustmentConfirmPage(accountID: accountID, rows: snapshot.rows, cashChoice: snapshot.cashChoice, plan: plan) {
                         if vm.confirmRestore(plan) {
                             message = "校准已保存，不生成成交"
                             self.plan = nil; confirmationPlan = nil; rows = []; csv = ""; previewImages = []; source = "csv"; path.removeAll()
                         } else { message = vm.ledgerError ?? "保存结果未确认；保留同一计划，可重试" }
                     } cancel: { self.plan = nil; confirmationPlan = nil; path.removeLast() }
                     if !message.isEmpty { Text(message).font(.subheadline).foregroundStyle(.secondary) }
-                } else { Text("预览已失效，请返回重新核对；尚未写入") }
             }
         }
         .fileImporter(isPresented: $showFile, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
@@ -123,7 +122,14 @@ struct AccountAdjustmentView: View {
     }
 }
 
-private enum AccountAdjustmentStep: Hashable { case review, confirm }
+private struct ImportConfirmationSnapshot: Hashable {
+    let plan: LedgerRestorePlan
+    let rows: [HoldingAdjustmentRow]
+    let cashChoice: String
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.plan.requestID == rhs.plan.requestID }
+    func hash(into hasher: inout Hasher) { hasher.combine(plan.requestID) }
+}
+private enum AccountAdjustmentStep: Hashable { case review, confirm(ImportConfirmationSnapshot) }
 
 struct AccountAdjustmentReviewPage: View {
     @EnvironmentObject var vm: AppViewModel
