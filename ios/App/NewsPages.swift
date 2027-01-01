@@ -103,7 +103,7 @@ struct WeeklyReviewPage: View {
                 Picker("单账户", selection: $selectedID) {
                     Text("请选择账户").tag(Optional<UUID>.none)
                     ForEach(vm.accounts) { account in Text(account.name).tag(Optional(account.id)) }
-                }
+                }.accessibilityIdentifier("weekly-account-picker")
                 if let account = vm.accounts.first(where: { $0.id == selectedID }) {
                     weeklyAccount(account)
                 } else { Text("先选择账户，人民币与港币不混算。").foregroundStyle(.secondary) }

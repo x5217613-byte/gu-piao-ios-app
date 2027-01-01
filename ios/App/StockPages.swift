@@ -113,6 +113,11 @@ struct StockDetailView: View {
         }.buttonStyle(.plain)
     }
     @MainActor private func load() async {
+        #if DEBUG
+        if UIEvidenceFixtures.research && section == .announcements {
+            announcements = UIEvidenceFixtures.announcements(for: stock); note = "演示公告，非真实披露"; return
+        }
+        #endif
         guard vm.allowsNetwork else { return }
         loading = true; defer { loading = false }
         if section == .announcements {
@@ -139,6 +144,8 @@ struct AnnouncementReadingPage: View {
                     let reading = AnnouncementInterpreter.read(title: item.title, body: body, stockName: stock.name, date: item.time)
                     Text(reading.what); Text(reading.amountsDates)
                     Text("规则化整理，核对原文；不是人工核实摘要。").font(.caption).foregroundStyle(.secondary)
+                    DisclosureGroup("查看已取得原文") { Text(body).textSelection(.enabled).accessibilityIdentifier("announcement-original-body") }
+                        .accessibilityIdentifier("announcement-original-disclosure")
                 } else { Text("尚未取得或解析公告正文，仅能确认来源提供的标题与日期，不补造正文摘要。") }
             }
             SpaceCard { Label("尚不确定", systemImage: "exclamationmark.circle").font(.headline); Text("统计范围、执行细节及后续影响需查原文与后续披露，不给涨跌判断。") }

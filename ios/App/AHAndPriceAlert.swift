@@ -201,6 +201,8 @@ struct AHPremiumCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text("溢价高低不代表哪边会涨会跌，两地流动性、投资者结构不同；只作对照，不作买卖建议。")
                 .font(.caption).foregroundStyle(.secondary)
+            Text("分币展示：A股 CNY / H股 HKD；同币比较：H股折人民币 \(String(format: "%.3f", hkQuote.price * fx.hkdToCny))元。未将两币种原值直接相加。")
+                .font(.caption).accessibilityIdentifier("ah-currency-basis")
         } else if !loaded {
             Text("正在取对应股行情和汇率…").foregroundStyle(.secondary)
         } else {
@@ -230,6 +232,11 @@ struct AHPremiumCard: View {
     }
 
     private func load(counterpart: StockRef) async {
+        #if DEBUG
+        if UIEvidenceFixtures.research {
+            counterpartQuote = vm.quotes[counterpart.id]; fx = UIEvidenceFixtures.fx; loaded = true; return
+        }
+        #endif
         guard vm.allowsNetwork else { loaded = true; return }
         if vm.quotes[counterpart.id] == nil,
            let batch = try? await QuoteService.quotes(for: [counterpart]) {

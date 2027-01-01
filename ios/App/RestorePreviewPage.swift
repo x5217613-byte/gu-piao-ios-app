@@ -9,6 +9,7 @@ struct RestorePreviewPage: View {
     @State private var overwriteAcknowledged = false
     @State private var replacementPlan: LedgerRestorePlan?
     @State private var modeError: String?
+    @State private var previewStatus = ""
     @State private var selectedMode: String
     init(payload: BackupPayload, plan: LedgerRestorePlan, confirm: @escaping () -> Void, cancel: @escaping () -> Void) {
         self.payload = payload; self.plan = plan; self.confirm = confirm; self.cancel = cancel
@@ -17,6 +18,7 @@ struct RestorePreviewPage: View {
     private var activePlan: LedgerRestorePlan { replacementPlan ?? plan }
     var body: some View {
         AppPage(title: "恢复预览") {
+            if !previewStatus.isEmpty { Text(previewStatus).accessibilityIdentifier("restore-preview-status") }
             #if DEBUG
             if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1", ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] == "1" {
                 LedgerUITestControls(prefix: "confirm")
@@ -80,6 +82,15 @@ struct RestorePreviewPage: View {
             Button(action: cancel) {
                 Text("取消，保留当前数据").frame(maxWidth: .infinity, minHeight: 48)
             }.buttonStyle(.bordered).padding(.bottom, 24)
+            if vm.ledgerError != nil || modeError != nil || vm.ledger?.state.revision != activePlan.baseRevision {
+                Button("重新预览当前原账") {
+                    do {
+                        replacementPlan = try vm.previewRestore(payload, mode: selectedMode)
+                        overwriteAcknowledged = false; modeError = nil
+                        previewStatus = "已生成新的预览，尚未写入；请重新核对并开启覆盖确认。"
+                    } catch { modeError = "无法生成新的预览，请取消后核对备份。原账保留。" }
+                }.buttonStyle(.bordered).accessibilityIdentifier("restore-refresh-preview")
+            }
         }
     }
     private func count(_ title: String, _ before: Int, _ after: Int) -> some View {

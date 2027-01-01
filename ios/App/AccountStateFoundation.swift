@@ -182,6 +182,21 @@ final class LedgerSession {
 
 enum StateError: Error { case invalid, revisionConflict, unsafeBoundaryChange }
 
+enum LedgerFailureMessage {
+    static func text(for error: Error) -> String {
+        switch error {
+        case StateError.revisionConflict:
+            return "未写入，账目已保留：原账已有变化。请重新预览当前原账并再次核对后确认。"
+        case StateError.invalid:
+            return "未写入，账目已保留：资料不完整或格式不符合要求。请核对原文件，再重新预览。"
+        case StateError.unsafeBoundaryChange:
+            return "未写入，账目已保留：本次变更会影响已有安全边界。请取消并重新核对备份。"
+        default:
+            return "未写入，账目已保留：本机暂时无法保存。请检查存储空间与文件访问后重试。"
+        }
+    }
+}
+
 /// One-process serialized CAS + one atomic file replacement; no automatic migration or writes on init.
 actor AtomicAccountStateFile {
     private let url: URL

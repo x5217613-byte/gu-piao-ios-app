@@ -253,9 +253,20 @@ final class NavigationInteractionTests: XCTestCase {
         disclosure.tap()
         XCTAssertTrue(version.waitForExistence(timeout: 3))
         reveal(version, in: app)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "训练窗口 70日；验证窗口 40日")).firstMatch.exists)
+        let training = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "训练窗口 70日；验证窗口 40日")).firstMatch
+        reveal(training, in: app); XCTAssertTrue(training.isHittable)
+        let lastNote = app.staticTexts["参数仅由训练段选择，验证段不参与选参；历史不足时不生成结果。"]
+        reveal(lastNote, in: app)
+        XCTAssertTrue(lastNote.isHittable)
+        XCTAssertLessThanOrEqual(lastNote.frame.maxY, app.tabBars.firstMatch.frame.minY)
         capture(app, "15-walk-forward--ui-parameters-expanded")
-        reveal(disclosure, in: app); disclosure.tap()
+        for _ in 0..<8 {
+            if disclosure.isHittable { break }
+            let scroll = app.scrollViews.firstMatch
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        XCTAssertTrue(disclosure.isHittable); disclosure.tap()
         XCTAssertFalse(version.exists)
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "Demonstration backtest navigation must never commit ledger changes")
         capture(app, "15-walk-forward--ui-parameters-collapsed")

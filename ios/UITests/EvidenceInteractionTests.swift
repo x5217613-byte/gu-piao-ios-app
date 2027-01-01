@@ -1,0 +1,126 @@
+import XCTest
+
+final class EvidenceInteractionTests: XCTestCase {
+    override func setUp() { super.setUp(); continueAfterFailure = false }
+    private func launch(research: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchEnvironment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] = "1"
+        app.launchEnvironment[research ? "GUPIAO_UI_TEST_RESEARCH_FIXTURE" : "GUPIAO_UI_TEST_SHARE_FIXTURE"] = "1"
+        app.launch(); return app
+    }
+    private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
+        for _ in 0..<10 { if element.isHittable { return }; app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(element.isHittable)
+    }
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        let shot = app.screenshot(), attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        guard let path = ProcessInfo.processInfo.environment["GUPIAO_RENDER_DIR"] else { XCTFail("Missing evidence directory"); return }
+        do { try shot.pngRepresentation.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png")) }
+        catch { XCTFail("Evidence write failed: \(error)") }
+    }
+    private func containing(_ text: String, _ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+    private func openAccount(_ app: XCUIApplication, page: String) {
+        app.tabBars.buttons["模拟"].tap(); containing("测试夹具账户", app).tap()
+        let entry = containing(page, app); reveal(entry, app); entry.tap()
+    }
+    private func shareAndCancel(_ title: String, page: String, app: XCUIApplication) {
+        let revision = app.staticTexts["test-ledger-revision"].label
+        let hash = app.staticTexts["test-disk-hash"].label
+        let share = app.buttons[title]; reveal(share, app); XCTAssertTrue(share.isEnabled); share.tap()
+        let actions = ["Copy", "拷贝", "复制", "Save to Files", "存储到文件", "存储到“文件”"] as NSArray
+        let available = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", actions)).firstMatch
+        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "关闭", "Cancel", "取消"] as NSArray)).firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+        capture(app, "\(page)-share--ui-system-open")
+        XCTAssertTrue(available.waitForExistence(timeout: 5), "System sheet must expose an available action; none is executed")
+        XCTAssertTrue(available.isEnabled)
+        let actual = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", actions)).allElementsBoundByIndex
+        print("SYSTEM_SHARE_AVAILABLE \(page): \(actual.filter { $0.isEnabled }.map(\.label))")
+        close.tap()
+        XCTAssertTrue(share.waitForExistence(timeout: 5)); XCTAssertTrue(share.isHittable)
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash, "Opening and cancelling export must not change account bytes")
+        capture(app, "\(page)-share--ui-cancel-return")
+    }
+    func test19LedgerSystemShareAndCancelWithActualDemonstrationTrade() {
+        let app = launch(); openAccount(app, page: "交易流水")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "演示流水ETF")).firstMatch.exists)
+        shareAndCancel("导出模拟流水", page: "19", app: app)
+    }
+    func test20ReviewSystemShareAndCancelWithActualDemonstrationTrade() {
+        let app = launch(); openAccount(app, page: "交易复盘")
+        XCTAssertTrue(app.staticTexts["筛选内共1笔实际模拟流水"].exists)
+        shareAndCancel("导出复盘报告", page: "20", app: app)
+    }
+    func test34WeeklySystemShareAndCancelWithoutSending() {
+        let app = launch(); app.tabBars.buttons["更多"].tap(); containing("消息面", app).tap()
+        let weekly = app.buttons["news-weekly"]; reveal(weekly, app); weekly.tap()
+        let choose = app.buttons["weekly-account-picker"]; reveal(choose, app); choose.tap()
+        app.buttons["测试夹具账户"].tap()
+        shareAndCancel("导出周报", page: "34", app: app)
+    }
+    func test40BackupFileGenerationSystemShareAndCancel() {
+        let app = launch(); let hash = app.staticTexts["test-disk-hash"].label
+        app.tabBars.buttons["更多"].tap(); containing("备份与恢复", app).tap()
+        let export = app.buttons["导出备份"]; reveal(export, app); export.tap()
+        XCTAssertTrue(app.buttons["分享/保存备份文件"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash, "Generating a local backup must not mutate its source ledger")
+        shareAndCancel("分享/保存备份文件", page: "40", app: app)
+    }
+    func test37ProductionAHPairFXTimeAndCurrencyComparison() {
+        let app = launch(research: true), revision = app.staticTexts["test-ledger-revision"].label
+        app.tabBars.buttons["更多"].tap()
+        let ah = containing("AH溢价", app); reveal(ah, app); ah.tap()
+        containing("601318", app).tap()
+        let premium = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "贵 25.0%")).firstMatch
+        XCTAssertTrue(premium.waitForExistence(timeout: 5))
+        let basis = app.staticTexts["ah-currency-basis"]; reveal(basis, app)
+        XCTAssertTrue(basis.label.contains("CNY / H股 HKD")); XCTAssertTrue(basis.label.contains("8.000"))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "演示汇率，非真实汇率 · 来源时刻")).firstMatch.exists)
+        capture(app, "37-ah--ui-valid-pair-fx-currencies")
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
+    }
+    func test06And07And26OriginalAnnouncementAndBodyParseFailure() {
+        let app = launch(research: true), hash = app.staticTexts["test-disk-hash"].label
+        app.tabBars.buttons["自选"].tap(); containing("演示AH配对A股", app).tap()
+        let announcements = app.buttons["公告"]; reveal(announcements, app); announcements.tap()
+        let success = containing("演示公告：关于回购计划", app)
+        XCTAssertTrue(success.waitForExistence(timeout: 5)); reveal(success, app)
+        capture(app, "06-announcements--ui-demo-success-and-failure")
+        success.tap()
+        let original = app.buttons["announcement-original-disclosure"]; reveal(original, app); original.tap()
+        let body = app.staticTexts["announcement-original-body"]; reveal(body, app)
+        XCTAssertTrue(body.label.contains("金额不超过2亿元")); XCTAssertTrue(body.label.contains("非真实公司公告"))
+        capture(app, "07-announcement--ui-original-body")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let failure = containing("演示公告：正文解析失败", app); reveal(failure, app); failure.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "尚未取得或解析公告正文")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["announcement-original-disclosure"].exists)
+        capture(app, "07-announcement--ui-body-parse-failure")
+        app.tabBars.buttons["更多"].tap(); containing("消息面", app).tap(); app.buttons["news-announcements"].tap()
+        XCTAssertTrue(containing("演示公告：关于回购计划", app).waitForExistence(timeout: 5))
+        XCTAssertTrue(containing("演示公告：正文解析失败", app).exists)
+        capture(app, "26-announcements--ui-original-fixtures")
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+    }
+    func test04RealPhotoPickerCancelDoesNotChangeWatchlistOrLedger() {
+        let app = launch(), hash = app.staticTexts["test-disk-hash"].label
+        let watch = app.staticTexts["test-watchlist-state"].label
+        app.tabBars.buttons["自选"].tap(); app.buttons["截图导入"].tap()
+        let photos = containing("选截图（最多5张）", app); reveal(photos, app); photos.tap()
+        let englishCancel = app.buttons["Cancel"]
+        let cancel = englishCancel.waitForExistence(timeout: 5) ? englishCancel : app.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.exists); capture(app, "04-ocr--ui-system-photo-picker")
+        cancel.tap()
+        XCTAssertTrue(photos.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["取消"].tap()
+        XCTAssertEqual(app.staticTexts["test-watchlist-state"].label, watch)
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        capture(app, "04-ocr--ui-photo-cancel-unchanged")
+    }
+}

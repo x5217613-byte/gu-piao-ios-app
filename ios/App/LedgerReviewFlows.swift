@@ -159,10 +159,12 @@ extension AppViewModel {
         #endif
         guard let ledger else { return false }
         if ledger.state.processedRequestIDs.contains(plan.requestID) { return true }
-        guard ledger.state.revision == plan.baseRevision,
-              SHA256.hash(data: plan.bytes).map({ String(format: "%02x", $0) }).joined() == plan.fingerprint,
+        guard ledger.state.revision == plan.baseRevision else {
+            ledgerError = LedgerFailureMessage.text(for: StateError.revisionConflict); return false
+        }
+        guard SHA256.hash(data: plan.bytes).map({ String(format: "%02x", $0) }).joined() == plan.fingerprint,
               let incoming = try? JSONDecoder().decode(AccountStatePackage.self, from: plan.bytes) else {
-            ledgerError = "恢复预览已失效，请重新预览"; return false
+            ledgerError = "未写入，账目已保留：恢复预览资料已失效，请重新预览并核对原文件。"; return false
         }
         let success = commitLedger(requestID: plan.requestID) { state in
             state = incoming

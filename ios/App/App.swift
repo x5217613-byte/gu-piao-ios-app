@@ -37,15 +37,19 @@ struct GuPiaoApp: App {
                 let stock = StockRef(code: "510300", name: "测试夹具ETF", market: .a)
                 if needsSeed {
                 _ = model.commitLedger { state in
-                    state.watchlist = [stock]
+                    state.watchlist = UIEvidenceFixtures.research ? [UIEvidenceFixtures.aStock, UIEvidenceFixtures.hStock] : [stock]
                     state.priceAlerts = [PriceAlert(code: stock.code, name: stock.name, direction: "高于", targetPrice: 11)]
                     do {
-                        let account = PaperAccount(name: "测试夹具账户", cash: 40000, principal: 100000)
+                        var account = PaperAccount(name: "测试夹具账户", cash: 40000, principal: 100000)
+                        if UIEvidenceFixtures.shares { UIEvidenceFixtures.seedTrade(&account) }
                         state.accounts = [account]
                         state.safety = [account.id: AccountSafetyState(market: .a, currency: "CNY", migration: .confirmed, baselineAt: Date())]
                     }
                 }
                 Store.save("backupBeforeImport", model.makeBackup(theme: AppTheme.light.rawValue))
+                }
+                if UIEvidenceFixtures.research {
+                    for item in [UIEvidenceFixtures.aStock, UIEvidenceFixtures.hStock] { model.quotes[item.id] = UIEvidenceFixtures.quote(item) }
                 }
                 if let state = env["GUPIAO_UI_TEST_QUOTE_STATE"] {
                     if state == "loading" { model.refreshingQuotes = true }
@@ -72,18 +76,22 @@ struct GuPiaoApp: App {
     var body: some Scene {
         WindowGroup {
             if uiTestHost {
-                VStack {
-                    Text("测试夹具 · 演示数据 · 不是真实行情")
-                    Text("测试修订 \(vm.ledger?.state.revision ?? -1)")
-                        .font(.caption2).accessibilityIdentifier("test-ledger-revision")
-                    Text(vm.priceAlerts.map { "\($0.id.uuidString)|v\($0.ruleVersion)|\($0.targetPrice)|triggers=\($0.triggerCount)" }.joined(separator: ";"))
-                        .font(.caption2).accessibilityIdentifier("test-alert-state")
+                VStack(spacing: 0) {
                     #if DEBUG
                     if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] == "1" {
                         LedgerUITestControls().environmentObject(vm)
                     }
                     #endif
                     ContentView().environmentObject(vm)
+                }
+                .overlay(alignment: .topLeading) {
+                    // Passive accessibility telemetry occupies no production layout space.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("测试夹具 · 演示数据 · 不是真实行情").font(.system(size: 9))
+                        Text("测试修订 \(vm.ledger?.state.revision ?? -1)").accessibilityIdentifier("test-ledger-revision")
+                        Text(vm.priceAlerts.map { "\($0.id.uuidString)|v\($0.ruleVersion)|\($0.targetPrice)|triggers=\($0.triggerCount)" }.joined(separator: ";")).accessibilityIdentifier("test-alert-state")
+                        Text(vm.watchlist.map(\.id).sorted().joined(separator: ";")).accessibilityIdentifier("test-watchlist-state")
+                    }.font(.system(size: 1)).dynamicTypeSize(.medium).allowsHitTesting(false)
                 }
             }
             else if isolatedTestHost { Color.clear.accessibilityIdentifier("isolated-test-host") }
@@ -320,7 +328,8 @@ final class AppViewModel: ObservableObject {
             return true
         } catch {
             publishLedger(ledger.state)
-            ledgerError = "未写入，账目已保留：\(error.localizedDescription)"
+            print("Ledger commit failed: \(error)")
+            ledgerError = LedgerFailureMessage.text(for: error)
             return false
         }
     }
@@ -2243,6 +2252,12 @@ struct AnnouncementsView: View {
         }.refreshable { await load() }.task { if items.isEmpty { await load() } }
     }
     private func load() async {
+        #if DEBUG
+        if UIEvidenceFixtures.research {
+            items = vm.watchlist.flatMap { stock in UIEvidenceFixtures.announcements(for: stock).map { (stock: stock, item: $0) } }
+            note = nil; return
+        }
+        #endif
         guard vm.allowsNetwork else { note = "隔离夹具未接公告网络"; return }
         loading = true
         defer { loading = false }
