@@ -11,8 +11,21 @@ final class EvidenceInteractionTests: XCTestCase {
         app.launch(); return app
     }
     private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
-        for _ in 0..<10 { if element.isHittable { return }; app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(element.exists)
+        for _ in 0..<16 {
+            let scroll = app.scrollViews.firstMatch
+            let bottom = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : scroll.frame.maxY
+            let top = app.navigationBars.firstMatch.frame.maxY
+            let row = element.frame
+            if element.isHittable && row.minY >= top && row.maxY <= bottom { return }
+            let middle = (top + bottom) / 2
+            let delta = max(-(bottom - top) * 0.25, min((bottom - top) * 0.25, middle - row.midY))
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: scroll.frame.midX, dy: middle)).press(forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: scroll.frame.midX, dy: middle + delta)))
+        }
         XCTAssertTrue(element.isHittable)
+        if app.tabBars.firstMatch.exists { XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY) }
     }
     private func capture(_ app: XCUIApplication, _ name: String) {
         let shot = app.screenshot(), attachment = XCTAttachment(screenshot: app.screenshot())
@@ -93,14 +106,14 @@ final class EvidenceInteractionTests: XCTestCase {
         XCTAssertTrue(success.waitForExistence(timeout: 5)); reveal(success, app)
         capture(app, "06-announcements--ui-demo-success-and-failure")
         success.tap()
-        let original = app.buttons["announcement-original-disclosure"]; reveal(original, app); original.tap()
+        let original = app.buttons["查看已取得原文"]; reveal(original, app); original.tap()
         let body = app.staticTexts["announcement-original-body"]; reveal(body, app)
         XCTAssertTrue(body.label.contains("金额不超过2亿元")); XCTAssertTrue(body.label.contains("非真实公司公告"))
         capture(app, "07-announcement--ui-original-body")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let failure = containing("演示公告：正文解析失败", app); reveal(failure, app); failure.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "尚未取得或解析公告正文")).firstMatch.exists)
-        XCTAssertFalse(app.buttons["announcement-original-disclosure"].exists)
+        XCTAssertFalse(app.buttons["查看已取得原文"].exists)
         capture(app, "07-announcement--ui-body-parse-failure")
         app.tabBars.buttons["更多"].tap(); containing("消息面", app).tap(); app.buttons["news-announcements"].tap()
         XCTAssertTrue(containing("演示公告：关于回购计划", app).waitForExistence(timeout: 5))
