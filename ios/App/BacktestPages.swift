@@ -120,7 +120,10 @@ struct BacktestRollingResultPage: View {
             if snapshot.strategy != .dualMA {
                 DataStateView(state: .empty, title: "当前策略尚不支持", detail: "不把双均线结果替换成所选策略的样本外结果。")
             } else if let rolling = snapshot.rolling {
-                Text(rolling.note).font(.subheadline).foregroundStyle(.secondary)
+                DisclosureGroup("验证概览与局限") {
+                    Text(rolling.note).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text("逐段训练与验证").font(.headline)
                 ForEach(Array(rolling.windows.enumerated()), id: \.offset) { index, window in
                     SpaceCard {
                         Text("第 \(index + 1) 段").font(.headline)
