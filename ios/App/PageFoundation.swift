@@ -63,6 +63,7 @@ struct AppPage<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) { content }
                 .padding(.horizontal, 20).padding(.vertical, 16)
+                .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(AppTheme.current(theme).backgroundTop)
