@@ -207,4 +207,30 @@ final class NavigationInteractionTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "12.5")
         capture(app, "39-price-alert--ui-changed-restarted")
     }
+
+    func testRollingParametersExpandAndCollapseThroughProductionPages() {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchEnvironment["GUPIAO_UI_TEST_BACKTEST_FIXTURE"] = "1"
+        app.launch()
+        let revision = app.staticTexts["test-ledger-revision"].label
+        app.tabBars.buttons["回测"].tap()
+        let fixture = app.buttons["test-backtest-fixture"]; reveal(fixture, in: app); fixture.tap()
+        let rolling = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "滚动样本外验证")).firstMatch
+        reveal(rolling, in: app); rolling.tap()
+        let disclosure = app.buttons["rolling-parameters"]
+        reveal(disclosure, in: app)
+        let version = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "计算版本：双均线滚动验证 v2")).firstMatch
+        XCTAssertFalse(version.exists)
+        disclosure.tap()
+        XCTAssertTrue(version.waitForExistence(timeout: 3))
+        reveal(version, in: app)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "训练窗口 70日；验证窗口 40日")).firstMatch.exists)
+        capture(app, "15-walk-forward--ui-parameters-expanded")
+        reveal(disclosure, in: app); disclosure.tap()
+        XCTAssertFalse(version.exists)
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "Demonstration backtest navigation must never commit ledger changes")
+        capture(app, "15-walk-forward--ui-parameters-collapsed")
+    }
 }

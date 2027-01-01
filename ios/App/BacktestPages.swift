@@ -11,6 +11,22 @@ struct BacktestPageSnapshot {
     var sourceNote = "东财专题前复权日K（延迟；单历史源，未双源核实）"
 }
 
+#if DEBUG
+extension BacktestPageSnapshot {
+    /// Deterministic offline history; calculated by the production engines, never saved to an account.
+    static var uiInteractionFixture: BacktestPageSnapshot? {
+        let closes = (0..<320).map { 10 + Double($0) * 0.01 + sin(Double($0) / 9) }
+        guard let result = Backtester.run(closes: closes, strategy: .dualMA) else { return nil }
+        return BacktestPageSnapshot(stock: StockRef(code: "510300", name: "演示历史夹具", market: .a),
+            strategy: .dualMA, result: result,
+            rolling: RollingOutOfSample.dualMAWalkForward(closes: closes, trainDays: 70, testDays: 40),
+            fetchedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            benchmarkEquity: closes.map { $0 / closes[0] },
+            sourceNote: "测试夹具生成的确定性历史序列；不是真实证券历史；不写入生产账户")
+    }
+}
+#endif
+
 struct BacktestResultPage: View {
     let snapshot: BacktestPageSnapshot
     @AppStorage("appThemeGPT") private var raw = AppTheme.light.rawValue
@@ -148,7 +164,7 @@ struct BacktestRollingResultPage: View {
                 Text(snapshot.sourceNote)
                 Text("资料获取：\(PageDateText.beijing(snapshot.fetchedAt))（北京时间）；不是行情来源时间。")
                 Text("参数仅由训练段选择，验证段不参与选参；历史不足时不生成结果。")
-            }
+            }.accessibilityIdentifier("rolling-parameters")
         }
     }
 }

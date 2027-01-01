@@ -1788,6 +1788,14 @@ struct BacktestView: View {
                 if let snapshot {
                     NavigationLink("查看上次结果") { BacktestResultPage(snapshot: snapshot) }
                 }
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_MODE"] == "1",
+                   ProcessInfo.processInfo.environment["GUPIAO_UI_TEST_BACKTEST_FIXTURE"] == "1",
+                   let fixture = BacktestPageSnapshot.uiInteractionFixture {
+                    NavigationLink("演示历史夹具 · 非生产回测") { BacktestResultPage(snapshot: fixture) }
+                        .accessibilityIdentifier("test-backtest-fixture")
+                }
+                #endif
             }
             .navigationTitle("回测配置")
             .navigationBarTitleDisplayMode(.inline)
