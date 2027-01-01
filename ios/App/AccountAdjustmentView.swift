@@ -60,7 +60,7 @@ struct AccountAdjustmentView: View {
         .navigationDestination(for: AccountAdjustmentStep.self) { step in
             switch step {
             case .review:
-                AccountAdjustmentReviewPage(accountID: accountID, rows: $rows, cashChoice: $cashChoice, cash: $cash) {
+                AccountAdjustmentReviewPage(accountID: accountID, rows: Binding(get: { rows }, set: { plan = nil; rows = $0 }), cashChoice: Binding(get: { cashChoice }, set: { plan = nil; cashChoice = $0 }), cash: Binding(get: { cash }, set: { plan = nil; cash = $0 })) {
                     do {
                         guard HoldingImportParser.canPreview(rows, market: vm.accountSafety[accountID]?.market, cashChoice: cashChoice, cash: cash) else { throw StateError.invalid }
                         plan = try vm.previewAdjustment(accountID: accountID, rows: rows,
@@ -91,8 +91,6 @@ struct AccountAdjustmentView: View {
             message = "已读入本地文件，尚未写账；请解析并核对"
         }
         .onChange(of: csv) { _ in plan = nil }
-        .onChange(of: cashChoice) { _ in plan = nil }
-        .onChange(of: cash) { _ in plan = nil }
         .onChange(of: photoItems) { items in if !items.isEmpty { Task { await recognize(items) } } }
         }
     }
