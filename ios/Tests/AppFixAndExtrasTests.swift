@@ -277,6 +277,18 @@ final class AppFixAndExtrasTests: XCTestCase {
                        r.windows.first?.chosenParams)
         XCTAssertEqual(truncated.windows.first?.testReturnPct ?? 0,
                        r.windows.first?.testReturnPct ?? -1, accuracy: 1e-9)
+        XCTAssertEqual(truncated.windows.first?.testDrawdownPct ?? -1,
+                       r.windows.first?.testDrawdownPct ?? -2, accuracy: 1e-9)
+    }
+
+    func testRollingDrawdownUsesActualOutOfSampleEquityPeak() throws {
+        let training = (1...70).map(Double.init)
+        let closes = training + [70, 56, 80, 82]
+        let result = RollingOutOfSample.dualMAWalkForward(closes: closes, trainDays: 70, testDays: 4, feeRate: 0)
+        let window = try XCTUnwrap(result.windows.first)
+        XCTAssertEqual(window.testDrawdownPct, 20, accuracy: 1e-9)
+        XCTAssertEqual(window.testReturnPct, (82.0 / 70 - 1) * 100, accuracy: 1e-9)
+        XCTAssertEqual(result.windows.count, 1)
     }
 
     // MARK: E 持仓组合风险

@@ -42,6 +42,7 @@ struct AccountListPage: View {
 struct AccountDetailPage: View {
     @EnvironmentObject var vm: AppViewModel
     let context: AccountPageContext
+    @State private var showAdjustment = false
     var body: some View {
         AppPage(title: "账户详情") {
             if let account = vm.accounts.first(where: { $0.id == context.accountID }) {
@@ -74,12 +75,13 @@ struct AccountDetailPage: View {
                     NavigationLink { AccountHoldingsPage(context: context) } label: { CompactMenuRow(icon: "briefcase", title: "当前持仓", subtitle: "同账户 · 有效估值与旧参考分开") }
                     NavigationLink { AccountLedgerPage(context: context) } label: { CompactMenuRow(icon: "list.bullet.rectangle", title: "交易流水", subtitle: "逐笔来源、价格与费用") }
                     NavigationLink { AccountReviewPage(context: context) } label: { CompactMenuRow(icon: "doc.text.magnifyingglass", title: "交易复盘", subtitle: "按本账户实际流水核对") }
-                    NavigationLink { AccountAdjustmentView(accountID: account.id) } label: { CompactMenuRow(icon: "square.and.arrow.down", title: "导入持仓校准", subtitle: "预览、现金选择与确认") }
+                    Button { showAdjustment = true } label: { CompactMenuRow(icon: "square.and.arrow.down", title: "导入持仓校准", subtitle: "预览、现金选择与确认") }
                     NavigationLink { AccountRiskReportView(accountID: account.id) } label: { CompactMenuRow(icon: "shield", title: "查看报告", subtitle: "含现金分母的账户风险") }
                 }.buttonStyle(.plain)
                 NavigationLink("手动模拟买卖") { ManualTradingPage(context: context) }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表，不创建替代账户。") }
         }
+        .sheet(isPresented: $showAdjustment) { AccountAdjustmentView(accountID: context.accountID) }
     }
 }
 
@@ -93,6 +95,7 @@ private func balance(_ title: String, _ value: String) -> some View {
 struct AccountHoldingsPage: View {
     @EnvironmentObject var vm: AppViewModel
     let context: AccountPageContext
+    @State private var showAdjustment = false
     var body: some View {
         AppPage(title: "账户持仓") {
             if let account = vm.accounts.first(where: { $0.id == context.accountID }) {
@@ -122,9 +125,10 @@ struct AccountHoldingsPage: View {
                     }
                 }
                 NavigationLink("组合风险 · 查看报告") { AccountRiskReportView(accountID: account.id) }.frame(minHeight: 44)
-                NavigationLink("导入持仓") { AccountAdjustmentView(accountID: account.id) }.buttonStyle(PrimaryPageButtonStyle())
+                Button("导入持仓") { showAdjustment = true }.buttonStyle(PrimaryPageButtonStyle())
             } else { DataStateView(state: .empty, title: "账户已不存在", detail: "返回账户列表。") }
         }
+        .sheet(isPresented: $showAdjustment) { AccountAdjustmentView(accountID: context.accountID) }
     }
 }
 

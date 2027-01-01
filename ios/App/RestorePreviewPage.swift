@@ -9,22 +9,28 @@ struct RestorePreviewPage: View {
     @State private var overwriteAcknowledged = false
     @State private var replacementPlan: LedgerRestorePlan?
     @State private var modeError: String?
+    @State private var selectedMode: String
+    init(payload: BackupPayload, plan: LedgerRestorePlan, confirm: @escaping () -> Void, cancel: @escaping () -> Void) {
+        self.payload = payload; self.plan = plan; self.confirm = confirm; self.cancel = cancel
+        _selectedMode = State(initialValue: plan.mode)
+    }
     private var activePlan: LedgerRestorePlan { replacementPlan ?? plan }
     var body: some View {
         AppPage(title: "恢复预览") {
             SpaceCard {
                 CardTitle(title: "核对备份", sub: "v\(payload.version) · \(backupDateText)")
-                Picker("恢复方式", selection: Binding(get: { activePlan.mode }, set: { mode in
+                Picker("恢复方式", selection: Binding(get: { selectedMode }, set: { mode in
+                    selectedMode = mode
                     overwriteAcknowledged = false
                     do { replacementPlan = try vm.previewRestore(payload, mode: mode); modeError = nil }
                     catch { modeError = "无法生成所选方式的预览，请取消后核对备份。" }
                 })) {
                     Text("合并").tag("merge"); Text("覆盖").tag("replace")
                 }.pickerStyle(.segmented)
-                Text(activePlan.mode == "merge" ? "合并：同ID账户冲突拒绝" : "覆盖：保留已知安全边界")
+                Text(selectedMode == "merge" ? "合并：同ID账户冲突拒绝" : "覆盖：保留已知安全边界")
                 if let modeError { Text(modeError).foregroundStyle(Color.warningGPT) }
             }
-            if let next = try? JSONDecoder().decode(AccountStatePackage.self, from: activePlan.bytes) {
+            if modeError == nil, let next = try? JSONDecoder().decode(AccountStatePackage.self, from: activePlan.bytes) {
                 SpaceCard {
                     Text("恢复影响 · 当前 → 恢复后").font(.headline)
                     VStack(spacing: 0) {
@@ -65,7 +71,7 @@ struct RestorePreviewPage: View {
                     }.buttonStyle(PrimaryPageButtonStyle())
                         .frame(minHeight: 48).disabled(modeError != nil || vm.ledger?.state.revision != activePlan.baseRevision || (activePlan.mode == "replace" && !overwriteAcknowledged))
                 }
-            } else { Text("预览数据无效，不允许恢复。") }
+            } else { Text("当前方式没有有效预览，请重新选择方式或取消；尚未写入。") }
             Button(action: cancel) {
                 Text("取消，保留当前数据").frame(maxWidth: .infinity, minHeight: 48)
             }.buttonStyle(.bordered).padding(.bottom, 24)

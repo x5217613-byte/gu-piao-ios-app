@@ -14,14 +14,56 @@ final class NavigationInteractionTests: XCTestCase {
             print("UI_RENDER_EVIDENCE \(name).png")
         } catch { XCTFail("UI evidence write failed: \(error)") }
     }
+    private func assertAboveTab(_ element: XCUIElement, in app: XCUIApplication) {
+        reveal(element, in: app)
+        XCTAssertGreaterThanOrEqual(element.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY)
+    }
+
+    func testLargeNewsBottomAndLastThreeDestinationsClearNavigationAndTabBar() {
+        let app = XCUIApplication(); app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"]
+        app.launch(); app.tabBars.buttons["更多"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "消息面")).firstMatch.tap()
+        let last = app.buttons["news-weekly"]; assertAboveTab(last, in: app)
+        capture(app, "25-news-hub--ui-large-bottom")
+        for id in ["flash", "analysis", "weekly"] {
+            let link = app.buttons["news-\(id)"]
+            reveal(link, in: app); link.tap()
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+    }
+
+    func testProductionLoadingExpiredAndConflictBottomButtonsClearTabBar() {
+        for state in ["loading", "expired", "conflict"] {
+            let app = XCUIApplication(); app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+            app.launchEnvironment["GUPIAO_UI_TEST_QUOTE_STATE"] = state; app.launch()
+            if state == "loading" {
+                let refresh = app.buttons["刷新行情"]
+                for _ in 0..<3 { app.swipeUp() }
+                XCTAssertTrue(refresh.exists); XCTAssertFalse(refresh.isEnabled)
+                XCTAssertLessThanOrEqual(refresh.frame.maxY, app.tabBars.firstMatch.frame.minY)
+                capture(app, "44-loading--ui-bottom")
+            } else {
+                app.tabBars.buttons["自选"].tap()
+                app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "测试夹具ETF")).firstMatch.tap()
+                XCTAssertTrue(app.staticTexts["有效当前价不可用"].waitForExistence(timeout: 3))
+                let action = app.buttons["设价格提醒"]; assertAboveTab(action, in: app)
+                capture(app, state == "expired" ? "46-expired--ui-bottom" : "47-conflict--ui-bottom")
+            }
+            app.terminate()
+        }
+    }
 
     func testImportProductionThreeStepsReturnAndCancelNeverWrite() {
         let app = XCUIApplication(); app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"; app.launch()
+        let revision = app.staticTexts["test-ledger-revision"].label
         app.tabBars.buttons["模拟"].tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "测试夹具账户")).firstMatch.tap()
         let entry = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "导入持仓校准")).firstMatch
         reveal(entry, in: app); entry.tap()
-        app.buttons["手工填写或查看CSV"].tap()
+        let manual = app.buttons["手工填写或查看CSV"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 5)); reveal(manual, in: app); manual.tap()
         let csv = app.textViews["持仓CSV文本"]
         csv.tap(); csv.typeText("510300,100,9")
         app.buttons["完成输入"].tap()
@@ -39,6 +81,7 @@ final class NavigationInteractionTests: XCTestCase {
         app.navigationBars.buttons["导入来源"].firstMatch.tap()
         app.buttons["取消导入"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "All import previews and cancellation must perform zero commits")
         app.swipeDown(); app.swipeDown()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "40,000")).firstMatch.exists)
     }
@@ -46,13 +89,15 @@ final class NavigationInteractionTests: XCTestCase {
     func testRestoreProductionEntryModeConfirmationAndCancel() {
         let app = XCUIApplication()
         app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
-        app.launchEnvironment["GUPIAO_UI_TEST_EMPTY_ACCOUNTS"] = "1"
         app.launch(); app.tabBars.buttons["更多"].tap()
+        let revision = app.staticTexts["test-ledger-revision"].label
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "备份与恢复")).firstMatch.tap()
         let restore = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "恢复导入前的数据")).firstMatch
         reveal(restore, in: app); restore.tap()
         XCTAssertTrue(app.buttons["合并"].waitForExistence(timeout: 3))
-        app.buttons["合并"].tap(); app.buttons["覆盖"].tap()
+        app.buttons["合并"].tap()
+        XCTAssertTrue(app.staticTexts["无法生成所选方式的预览，请取消后核对备份。"].exists, "Same account ID merge conflict must remain rejected")
+        app.buttons["覆盖"].tap()
         let confirm = app.buttons["确认按所选方式恢复"]; reveal(confirm, in: app)
         XCTAssertFalse(confirm.isEnabled)
         let acknowledgement = app.switches.firstMatch; reveal(acknowledgement, in: app); acknowledgement.tap()
@@ -60,6 +105,7 @@ final class NavigationInteractionTests: XCTestCase {
         let cancel = app.buttons["取消，保留当前数据"]; reveal(cancel, in: app)
         capture(app, "41-restore-preview--ui-confirm-cancel")
         cancel.tap(); XCTAssertTrue(restore.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision, "Restore mode changes and cancellation must perform zero commits")
     }
     func testBackupEntryAndReturnThroughProductionNavigation() {
         let app = XCUIApplication()

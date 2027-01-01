@@ -114,11 +114,13 @@ struct RollingWindowResult {
     var testRange: String
     var chosenParams: String
     var testReturnPct: Double
+    var testDrawdownPct: Double
 }
 
 struct RollingOOSResult {
     var trainDays: Int = 120
     var testDays: Int = 60
+    var feeRate: Double = 0.0015
     var windows: [RollingWindowResult] = []
     var compoundedPct: Double = 0
     var note: String {
@@ -138,6 +140,7 @@ enum RollingOutOfSample {
         let candidates: [(Int, Int)] = [(5, 20), (10, 30), (5, 60), (10, 60)]
         var result = RollingOOSResult()
         result.trainDays = trainDays; result.testDays = testDays
+        result.feeRate = feeRate
         guard trainDays >= 70, testDays > 0, closes.count >= trainDays + testDays
         else { return result }
         var compounded = 1.0
@@ -148,12 +151,13 @@ enum RollingOutOfSample {
             var best: (Int, Int) = candidates[0]
             var bestReturn = -Double.infinity
             for params in candidates {
-                let r = segmentReturn(closes: closes, from: start, to: trainEnd,
-                                      fast: params.0, slow: params.1, feeRate: feeRate)
+                let r = segmentPerformance(closes: closes, from: start, to: trainEnd,
+                                      fast: params.0, slow: params.1, feeRate: feeRate).returnFraction
                 if r > bestReturn { bestReturn = r; best = params }
             }
-            let testReturn = segmentReturn(closes: closes, from: trainEnd, to: testEnd,
+            let performance = segmentPerformance(closes: closes, from: trainEnd, to: testEnd,
                                            fast: best.0, slow: best.1, feeRate: feeRate)
+            let testReturn = performance.returnFraction
             compounded *= (1 + testReturn)
             func day(_ i: Int) -> String {
                 dates.indices.contains(i) ? dates[i] : "第\(i + 1)天"
@@ -162,7 +166,7 @@ enum RollingOutOfSample {
                 trainRange: "\(day(start))至\(day(trainEnd - 1))",
                 testRange: "\(day(trainEnd))至\(day(testEnd - 1))",
                 chosenParams: "双均线\(best.0)/\(best.1)",
-                testReturnPct: testReturn * 100))
+                testReturnPct: testReturn * 100, testDrawdownPct: performance.drawdownFraction * 100))
             start += testDays
         }
         result.compoundedPct = (compounded - 1) * 100
@@ -171,8 +175,8 @@ enum RollingOutOfSample {
 
     /// 区间 [from, to) 内双均线持有收益：信号在 i 日收盘后产生、次日计收益，
     /// 均线只用 i 日及以前数据；切换扣费用。
-    private static func segmentReturn(closes: [Double], from: Int, to: Int,
-                                      fast: Int, slow: Int, feeRate: Double) -> Double {
+    private static func segmentPerformance(closes: [Double], from: Int, to: Int,
+                                      fast: Int, slow: Int, feeRate: Double) -> (returnFraction: Double, drawdownFraction: Double) {
         func sma(_ n: Int, _ i: Int) -> Double? {
             guard i >= n - 1, i < closes.count else { return nil }
             return closes[(i - n + 1)...i].reduce(0, +) / Double(n)
@@ -182,6 +186,8 @@ enum RollingOutOfSample {
             return f > s
         }
         var equity = 1.0
+        var peak = equity
+        var drawdown = 0.0
         var held = from > 0 ? holding(at: from - 1) : false
         for i in from..<to {
             if i > from {
@@ -189,8 +195,10 @@ enum RollingOutOfSample {
                 if nowHeld != held { equity *= (1 - feeRate); held = nowHeld }
                 if held, closes[i - 1] > 0 { equity *= closes[i] / closes[i - 1] }
             }
+            peak = max(peak, equity)
+            drawdown = max(drawdown, peak > 0 ? (peak - equity) / peak : 0)
         }
-        return equity - 1
+        return (equity - 1, drawdown)
     }
 }
 

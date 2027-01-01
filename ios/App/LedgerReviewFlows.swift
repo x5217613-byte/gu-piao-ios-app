@@ -179,6 +179,7 @@ struct AccountSafetyReviewView: View {
     @EnvironmentObject var vm: AppViewModel
     let accountID: UUID
     @State private var market: StockMarket = .a
+    @State private var showAdjustment = false
     var body: some View {
         Form {
             Text("核对原账户市场和币种。混市场账户保留原账，只读待核对，不自动拆户或换汇。")
@@ -195,11 +196,12 @@ struct AccountSafetyReviewView: View {
             }
             Text(vm.accountSafety[accountID]?.pauseReason ?? "无已记录暂停原因")
             Text("绩效待建立基线；持仓校准前后区间不可直接比较，不将估值变化视为策略收益。")
-            NavigationLink("导入记账持仓校准") { AccountAdjustmentView(accountID: accountID) }
+            Button("导入记账持仓校准") { showAdjustment = true }
             NavigationLink("查看报告") { AccountRiskReportView(accountID: accountID) }
             Button("恢复后的新手动决策（重新建立基线）") { _ = vm.resumeReviewedAccount(accountID) }
             Button("确认市场币种（不解除数据异常）") { _ = vm.confirmAccount(accountID, market: market) }
             if let error = vm.ledgerError { Text(error) }
         }.navigationTitle("账户核对")
+            .sheet(isPresented: $showAdjustment) { AccountAdjustmentView(accountID: accountID) }
     }
 }

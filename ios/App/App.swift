@@ -19,6 +19,9 @@ struct GuPiaoApp: App {
         isolatedTestHost = testing
         if testing {
             let suite = UserDefaults(suiteName: "test.host.\(UUID().uuidString)")!
+            #if DEBUG
+            Store.testDefaults = suite
+            #endif
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-host-\(UUID().uuidString)/state.json")
             let model = AppViewModel(stateURL: url, defaults: suite, allowsNetwork: false)
             #if DEBUG
@@ -30,13 +33,30 @@ struct GuPiaoApp: App {
                 _ = model.commitLedger { state in
                     state.watchlist = [stock]
                     state.priceAlerts = [PriceAlert(code: stock.code, name: stock.name, direction: "高于", targetPrice: 11)]
-                    if env["GUPIAO_UI_TEST_EMPTY_ACCOUNTS"] != "1" {
+                    do {
                         let account = PaperAccount(name: "测试夹具账户", cash: 40000, principal: 100000)
                         state.accounts = [account]
                         state.safety = [account.id: AccountSafetyState(market: .a, currency: "CNY", migration: .confirmed, baselineAt: Date())]
                     }
                 }
                 Store.save("backupBeforeImport", model.makeBackup(theme: AppTheme.light.rawValue))
+                if let state = env["GUPIAO_UI_TEST_QUOTE_STATE"] {
+                    if state == "loading" { model.refreshingQuotes = true }
+                    else {
+                        let now = Date()
+                        var quote = Quote(code: stock.code, name: stock.name, price: 10, changePct: 1,
+                            quoteTime: state == "expired" ? now.addingTimeInterval(-11 * 86400) : now,
+                            fetchedAt: now, source: "测试夹具双源", crossNote: "测试夹具：数据异常，相关模拟暂停")
+                        quote.trusted = false; quote.currentPriceValid = false
+                        if state == "expired" { quote.fromCache = true }
+                        else {
+                            quote.crossNote = "测试夹具：双源冲突，不取平均，第三源不裁决"
+                            quote.referenceQuotes = [QuoteReference(source: "测试腾讯", price: 10, time: now), QuoteReference(source: "测试新浪", price: 10.2, time: now)]
+                        }
+                        precondition(!DataFreshness.canTrigger(quote))
+                        model.quotes[stock.id] = quote
+                    }
+                }
             }
             #endif
             _vm = StateObject(wrappedValue: model)
@@ -45,7 +65,12 @@ struct GuPiaoApp: App {
     var body: some Scene {
         WindowGroup {
             if uiTestHost {
-                VStack { Text("测试夹具 · 演示数据 · 不是真实行情"); ContentView().environmentObject(vm) }
+                VStack {
+                    Text("测试夹具 · 演示数据 · 不是真实行情")
+                    Text("测试修订 \(vm.ledger?.state.revision ?? -1)")
+                        .font(.caption2).accessibilityIdentifier("test-ledger-revision")
+                    ContentView().environmentObject(vm)
+                }
             }
             else if isolatedTestHost { Color.clear.accessibilityIdentifier("isolated-test-host") }
             else { ContentView().environmentObject(vm) }
@@ -1333,7 +1358,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, minHeight: UIStyle.buttonHeight)
                     .background(t.accent).clipShape(RoundedRectangle(cornerRadius: 12))
                 }
-                .disabled(refreshing)
+                .disabled(refreshing || vm.refreshingQuotes)
                 if vm.errorText != nil {
                     Text("刷新失败，上面是上次数据；点刷新行情重试。")
                         .font(UIStyle.secondaryFont).foregroundStyle(t.warningText)

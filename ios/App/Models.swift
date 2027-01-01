@@ -421,14 +421,23 @@ struct NewsItem: Identifiable {
 }
 
 enum Store {
+    #if DEBUG
+    static var testDefaults: UserDefaults?
+    #endif
+    private static var defaults: UserDefaults {
+        #if DEBUG
+        if let testDefaults { return testDefaults }
+        #endif
+        return .standard
+    }
     static func load<T: Decodable>(_ key: String, _ fallback: T) -> T {
-        guard let d = UserDefaults.standard.data(forKey: key),
+        guard let d = defaults.data(forKey: key),
               let v = try? JSONDecoder().decode(T.self, from: d) else { return fallback }
         return v
     }
     static func save<T: Encodable>(_ key: String, _ value: T) {
         if let d = try? JSONEncoder().encode(value) {
-            UserDefaults.standard.set(d, forKey: key)
+            defaults.set(d, forKey: key)
         }
     }
 }

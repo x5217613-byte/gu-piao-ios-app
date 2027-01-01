@@ -63,7 +63,7 @@ final class PageRenderingTests: XCTestCase {
         let restorePlan = try vm.previewRestore(backup, mode: "replace")
         let closes = (0..<200).map { 10 + Double($0) * 0.01 + sin(Double($0) / 10) }
         let backtest = try XCTUnwrap(Backtester.run(closes: closes, strategy: .dualMA))
-        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: RollingOutOfSample.dualMAWalkForward(closes: closes, trainDays: 70, testDays: 40), fetchedAt: now, benchmarkEquity: closes.map { $0 / closes[0] })
+        let snapshot = BacktestPageSnapshot(stock: stock, strategy: .dualMA, result: backtest, rolling: RollingOutOfSample.dualMAWalkForward(closes: closes, trainDays: 70, testDays: 40), fetchedAt: now, benchmarkEquity: closes.map { $0 / closes[0] }, sourceNote: "测试夹具生成的确定性历史序列；不是真实证券历史")
         let pages: [(String, AnyView, PrimaryTab)] = [
             ("01-home", AnyView(HomeView(tab: .constant(0))), .home),
             ("04-watchlist-ocr", AnyView(WatchlistImportView(candidates: [ImportCandidate(code: "600001", name: "测试夹具已核对", reviewed: true), ImportCandidate(code: "002001", name: "测试夹具待核对")])), .watch),
