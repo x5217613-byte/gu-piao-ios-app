@@ -65,15 +65,27 @@ final class FilesAndAHInteractionTests: XCTestCase {
     }
     private func openSave(_ app: XCUIApplication, phase: String) throws {
         let share = app.buttons["分享/保存备份文件"]; reveal(share, app); share.tap()
-        // On reopen the remote container can be empty. Observe the actual
-        // action cell directly instead of probing Button, Cell and Any in turn.
+        // On reopen the remote host can show only a dimmed background for
+        // about a minute. Wait for the sheet's content before resolving cells.
         let remote = app.otherElements["ActivityListView"].otherElements["ShareSheet.RemoteContainerView"]
-        let save = remote.cells.matching(NSPredicate(
+        let activities = remote.collectionViews["activityCollectionView"]
+        let close = remote.buttons["header.closeButton"]
+        let presentationStart = ProcessInfo.processInfo.systemUptime
+        let contentReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            activities.exists && close.exists
+        }, object: nil)
+        let presented = XCTWaiter.wait(for: [contentReady], timeout: 90) == .completed
+        let presentationWait = ProcessInfo.processInfo.systemUptime - presentationStart
+        print("SYSTEM_FILES_SHARE_CONTENT phase=\(phase) presented=\(presented) wait=\(presentationWait)")
+        try require(presented, app, "share-content-" + phase)
+
+        // Resolve the unique Files action inside the newly presented collection.
+        // The caption can render before the activity becomes actionable.
+        let save = activities.cells.matching(NSPredicate(
             format: "identifier == %@ AND label IN %@", "actionGroupCell",
             ["Save to Files", "存储到文件", "存储到“文件”"]
-        )).firstMatch
-        // Share the existing wait budget across remote content, Files navigation
-        // and actionable Save. Do not count diagnostic captures against it.
+        )).element
+        // Keep the original budget for the action, picker navigation and Save.
         let openBudget: TimeInterval = 15 + 20 + 30
         let shareStart = ProcessInfo.processInfo.systemUptime
         let actionReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
