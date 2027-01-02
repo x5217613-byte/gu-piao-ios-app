@@ -1,0 +1,53 @@
+name: Files AH isolated debug tests
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        required: true
+        options: [test40, files-ah]
+permissions:
+  contents: read
+jobs:
+  debug-tests:
+    if: github.ref == 'refs/heads/fix/account-safety-foundation'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate branch and filter
+        env:
+          DEBUG_SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/account-safety-foundation
+          case "$DEBUG_SCOPE" in
+            test40) TARGET='GuPiaoUITests/FilesAndAHInteractionTests/test40SystemSaveToFilesCancelSaveReopenAndRestorePreviewCancel' ;;
+            files-ah) TARGET='GuPiaoUITests/FilesAndAHInteractionTests' ;;
+            *) exit 1 ;;
+          esac
+          echo "DEBUG_ONLY SHA=$GITHUB_SHA FILTER=$TARGET"
+          echo "DEBUG_TEST_TARGET=$TARGET" >> "$GITHUB_ENV"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate isolated scheme
+        working-directory: ios
+        run: |
+          xcodegen generate
+          python3 scripts/configure-isolated-test-scheme.py
+      - name: Run selected debug tests only
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); c=sorted((r,x["name"],x["udid"]) for r,v in d["devices"].items() if "iOS" in r for x in v if x.get("isAvailable") and x.get("name","").startswith("iPhone")); assert c,"No available iPhone simulator"; print(c[-1][2])')"
+          xcodebuild test -project GuPiao.xcodeproj -scheme GuPiao -configuration Debug -destination "platform=iOS Simulator,id=$UDID" "-only-testing:$DEBUG_TEST_TARGET" -derivedDataPath build-debug-tests -resultBundlePath DebugTestResults.xcresult CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Upload debug evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: files-ah-debug-${{ inputs.scope }}-${{ github.sha }}
+          path: |
+            ios/RenderEvidence/
+            ios/DebugTestResults.xcresult/
+          if-no-files-found: warn
+          retention-days: 7
