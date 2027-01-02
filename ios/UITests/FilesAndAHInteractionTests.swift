@@ -155,6 +155,7 @@ final class FilesAndAHInteractionTests: XCTestCase {
             let hash = app.staticTexts["test-disk-hash"].label
             let revision = app.staticTexts["test-ledger-revision"].label
             app.tabBars.buttons["自选"].tap()
+            if name == "演示AH配对H股" { app.buttons["港股"].tap() }
             app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.tap()
             app.buttons["研究"].tap()
             for inReport in [false, true] {

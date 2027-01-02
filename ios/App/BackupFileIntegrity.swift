@@ -20,13 +20,16 @@ struct BackupFileIntegrityView: View {
     let integrity: BackupFileIntegrity
     let prefix: String
     var body: some View {
-        DisclosureGroup("文件校验 · v\(integrity.version) · \(integrity.bytes)字节") {
+        DisclosureGroup {
             Text(integrity.filename).accessibilityIdentifier(prefix + "-filename")
             Text("v\(integrity.version)|\(integrity.bytes)|\(integrity.sha256)")
                 .font(.caption.monospaced()).textSelection(.enabled)
                 .accessibilityIdentifier(prefix + "-integrity")
             Text("SHA256用于核对文件字节；本机生成或打开分享不代表已外部另存。")
                 .font(.caption).foregroundStyle(.secondary)
-        }.accessibilityIdentifier(prefix + "-details")
+        } label: {
+            Text("文件校验 · v\(integrity.version) · \(integrity.bytes)字节")
+                .accessibilityIdentifier(prefix + "-details")
+        }
     }
 }
