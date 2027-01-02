@@ -155,6 +155,57 @@ final class FilesAndAHInteractionTests: XCTestCase {
         let y = 1 - box.midY * region.height / CGFloat(image.height)
         return app.coordinate(withNormalizedOffset: CGVector(dx: box.midX, dy: y))
     }
+    // Files can keep the entire keyboard in a remote window after Continue.
+    // Only accept the enabled blue key with a white check, never a fixed tap
+    // or a substitute for a disabled/non-hittable accessibility button.
+    private func visibleFolderDone(_ app: XCUIApplication, field: XCUIElement) -> XCUICoordinate? {
+        guard !app.keyboards.firstMatch.exists, !app.otherElements["UIContinuousPathIntroductionView"].exists,
+              field.exists, field.isEnabled, field.isHittable,
+              let image = app.screenshot().image.cgImage else { return nil }
+        let x0 = image.width * 3 / 4, y0 = image.height * 11 / 12
+        let w = image.width - x0, h = image.height - y0
+        let crop = CGRect(x: CGFloat(x0), y: CGFloat(y0), width: CGFloat(w), height: CGFloat(h))
+        guard let corner = image.cropping(to: crop),
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(corner, in: CGRect(origin: .zero, size: crop.size))
+        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        defer { withExtendedLifetime(context) {} }
+        var left = w, right = -1, top = h, bottom = -1, blue = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                guard pixels[i] < 70, pixels[i + 1] > 75, pixels[i + 1] < 175, pixels[i + 2] > 200 else { continue }
+                left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
+                blue += 1
+            }
+        }
+        let width = right - left + 1, height = bottom - top + 1
+        guard width * 10 >= w * 7, height * 10 >= h * 6, width * 10 > height * 17,
+              width * 10 < height * 24, blue * 100 > width * height * 85 else { return nil }
+        // Measure both strokes and their joint in units of the detected key height.
+        let center = Double(left + right) / 2
+        var white = 0, matched = 0, start = false, joint = false, end = false
+        for y in (top + height / 6)...(bottom - height / 6) {
+            for x in (left + width / 3)...(right - width / 3) {
+                let i = (y * w + x) * 4
+                guard min(pixels[i], pixels[i + 1], pixels[i + 2]) > 210 else { continue }
+                white += 1
+                let u = (Double(x) - center) / Double(height), v = Double(y - top) / Double(height)
+                let stroke = 0.63 + (u < -0.05 ? 1.25 : -1.55) * (u + 0.05)
+                guard abs(u) < 0.22, abs(v - stroke) < 0.06 else { continue }
+                matched += 1
+                if u < -0.13 { start = true }
+                if abs(u + 0.05) < 0.03 { joint = true }
+                if u > 0.12 { end = true }
+            }
+        }
+        guard start, joint, end, matched * 100 > white * 88, field.exists else { return nil }
+        let dx = (CGFloat(x0) + CGFloat(center)) / CGFloat(image.width)
+        let dy = (CGFloat(y0) + CGFloat(top + bottom) / 2) / CGFloat(image.height)
+        return app.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy))
+    }
     private func localDocuments(_ app: XCUIApplication, phase: String) throws {
         // Navigate only through the actual system provider. No app-side Documents
         // write, URL injection, decoder call or test-owned picker is a substitute.
@@ -208,25 +259,39 @@ final class FilesAndAHInteractionTests: XCTestCase {
                 try require(introduction.waitForNonExistence(timeout: 5), app, "folder-keyboard-dismiss")
             } else if keyboardState == .timedOut {
                 capture(app, "40-files--ui-remote-keyboard-intro")
-                let proceed = try visibleTypingTutorial(app, field: field)
-                try require(proceed != nil, app, "folder-keyboard")
-                proceed?.tap()
-                print("SYSTEM_FILES_KEYBOARD_INTRO source=visible-tutorial")
+                if let proceed = try visibleTypingTutorial(app, field: field) {
+                    proceed.tap()
+                    print("SYSTEM_FILES_KEYBOARD_INTRO source=visible-tutorial")
+                } else {
+                    try require(visibleFolderDone(app, field: field) != nil, app, "folder-keyboard")
+                }
             } else {
                 try require(keyboardState == .completed, app, "folder-keyboard")
             }
             let keyboardUsable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 !introduction.exists && done.exists && done.isHittable
             }, object: nil)
-            try require(XCTWaiter.wait(for: [keyboardUsable], timeout: 10) == .completed, app, "folder-keyboard-ready")
+            let usable = XCTWaiter.wait(for: [keyboardUsable], timeout: 10)
+            try require(usable == .completed || (usable == .timedOut && visibleFolderDone(app, field: field) != nil),
+                        app, "folder-keyboard-ready")
             capture(app, "40-files--ui-folder-keyboard-ready")
             field.typeText(filesFolder)
             try require((field.value as? String) == filesFolder, app, "folder-name-replaced")
             let canFinish = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 done.exists && done.isEnabled && done.isHittable
             }, object: nil)
-            try require(XCTWaiter.wait(for: [canFinish], timeout: 15) == .completed, app, "folder-create")
-            done.tap()
+            let finish = XCTWaiter.wait(for: [canFinish], timeout: 15)
+            if finish == .timedOut {
+                try require((field.value as? String) == filesFolder, app, "folder-name-before-done")
+                capture(app, "40-files--ui-remote-folder-done")
+                let key = visibleFolderDone(app, field: field)
+                try require(key != nil, app, "folder-create")
+                key?.tap()
+                print("SYSTEM_FILES_FOLDER_DONE source=visible-checkmark")
+            } else {
+                try require(finish == .completed, app, "folder-create")
+                done.tap()
+            }
             try require(field.waitForNonExistence(timeout: 10), app, "folder-rename-finished")
         }
         let folder = try waitFor([filesFolder], app, "local-random-folder", within: localRoot)
