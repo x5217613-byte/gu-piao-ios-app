@@ -65,22 +65,36 @@ final class FilesAndAHInteractionTests: XCTestCase {
     }
     private func openSave(_ app: XCUIApplication, phase: String) throws {
         let share = app.buttons["分享/保存备份文件"]; reveal(share, app); share.tap()
-        let save = try waitFor(["Save to Files", "存储到文件", "存储到“文件”"], app, "save-action", within: app.otherElements["ActivityListView"].firstMatch)
+        // On reopen the remote container can be empty. Observe the actual
+        // action cell directly instead of probing Button, Cell and Any in turn.
+        let remote = app.otherElements["ActivityListView"].otherElements["ShareSheet.RemoteContainerView"]
+        let save = remote.cells.matching(NSPredicate(
+            format: "identifier == %@ AND label IN %@", "actionGroupCell",
+            ["Save to Files", "存储到文件", "存储到“文件”"]
+        )).firstMatch
+        // Share the existing wait budget across remote content, Files navigation
+        // and actionable Save. Do not count diagnostic captures against it.
+        let openBudget: TimeInterval = 15 + 20 + 30
+        let shareStart = ProcessInfo.processInfo.systemUptime
+        let actionReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            save.exists && save.isEnabled && save.isHittable
+        }, object: nil)
+        let hasAction = XCTWaiter.wait(for: [actionReady], timeout: openBudget) == .completed
+        let actionWait = ProcessInfo.processInfo.systemUptime - shareStart
+        print("SYSTEM_FILES_SHARE phase=\(phase) actionable=\(hasAction) wait=\(actionWait)")
+        try require(hasAction, app, "save-action")
         capture(app, "40-files--ui-\(phase)-save-action")
         // Tap once within the selected Files action, never replay the tap
         // while the remote share sheet is handing off to the document picker.
         let icon = save.images["activityImageView"].firstMatch
-        if save.elementType == .cell && icon.exists && icon.isHittable {
+        if icon.exists && icon.isHittable {
             print("SYSTEM_FILES_ACTION_TARGET cell=\(save.frame) icon=\(icon.frame)")
             icon.tap()
         } else { save.tap() }
-        // First presentation can spend more than 20s in the share sheet.
-        // Share the existing 20s + 30s wait budget across both conditions.
-        // Measure only waiting time, excluding AX and screenshot collection.
         let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
-        let pickerBudget: TimeInterval = 20 + 30
+        let pickerBudget = max(0, openBudget - actionWait)
         let start = ProcessInfo.processInfo.systemUptime
-        let hasShell = navigation.waitForExistence(timeout: pickerBudget)
+        let hasShell = pickerBudget > 0 ? navigation.waitForExistence(timeout: pickerBudget) : navigation.exists
         let shellWait = ProcessInfo.processInfo.systemUptime - start
         print("SYSTEM_FILES_HANDOFF phase=\(phase) shell=\(hasShell) wait=\(shellWait)")
         try require(hasShell, app, "save-picker-shell")
@@ -215,6 +229,7 @@ final class FilesAndAHInteractionTests: XCTestCase {
         let shareSheet = app.otherElements["ActivityListView"].firstMatch
         let close = shareSheet.buttons["header.closeButton"].firstMatch
         if close.waitForExistence(timeout: 3) && close.isHittable { close.tap() }
+        try require(shareSheet.waitForNonExistence(timeout: 5), app, "cancel-share-dismiss")
         _ = try waitFor(["分享/保存备份文件"], app, "cancel-return")
         XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
