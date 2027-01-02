@@ -90,6 +90,8 @@ final class FilesAndAHInteractionTests: XCTestCase {
         // Navigate only through the actual system provider. No app-side Documents
         // write, URL injection, decoder call or test-owned picker is a substitute.
         for _ in 0..<6 {
+            let localRoot = app.otherElements.matching(NSPredicate(format: "identifier CONTAINS %@ AND identifier CONTAINS %@", "DOC.browsingRoot", "com.apple.FileProvider.LocalStorage")).firstMatch
+            if localRoot.exists { break }
             let local = named(["On My iPhone", "在我的 iPhone 上", "我的 iPhone"], app)
             if local.exists && local.isHittable { local.tap(); break }
             let browse = named(["Browse", "浏览", "Locations", "位置"], app)
@@ -99,7 +101,11 @@ final class FilesAndAHInteractionTests: XCTestCase {
             break
         }
         if phase == "save" {
-            let more = try waitFor(["More", "更多"], app, "local-more")
+            let more = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].buttons["OverflowBarButtonItem"]
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                more.exists && more.isEnabled && more.isHittable
+            }, object: nil)
+            try require(XCTWaiter.wait(for: [ready], timeout: 15) == .completed, app, "local-more")
             more.tap()
             let create = try waitFor(["New Folder", "新建文件夹"], app, "new-folder")
             create.tap()
