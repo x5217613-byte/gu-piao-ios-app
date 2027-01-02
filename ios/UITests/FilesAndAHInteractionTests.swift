@@ -248,8 +248,8 @@ final class FilesAndAHInteractionTests: XCTestCase {
             try require(XCTWaiter.wait(for: [commandReady], timeout: 15) == .completed, app, "new-folder-action")
             capture(app, "40-files--ui-new-folder-action")
             create.tap()
-            // Files selects the default name inline. Tapping again collapses
-            // that selection. The separate Save As field names the JSON file.
+            // Files can leave either a selection or a caret after the default
+            // name. The separate Save As field names the JSON file.
             let field = localRoot.collectionViews["File View"].textViews["DOC.inlineRenameField"]
             try require(field.waitForExistence(timeout: 5) && field.isEnabled, app, "folder-name")
             let introduction = app.otherElements["UIContinuousPathIntroductionView"]
@@ -280,8 +280,24 @@ final class FilesAndAHInteractionTests: XCTestCase {
             try require(usable == .completed || (usable == .timedOut && visibleFolderDone(app, field: field) != nil),
                         app, "folder-keyboard-ready")
             capture(app, "40-files--ui-folder-keyboard-ready")
-            field.typeText(filesFolder)
-            try require((field.value as? String) == filesFolder, app, "folder-name-replaced")
+            // The remote editor appended the first key to "untitled folder"
+            // well after event synthesis returned. Clear the actual name and
+            // send the replacement once, without tapping away the selection.
+            try require(field.isEnabled && field.isHittable, app, "folder-name-initial")
+            let initialName = try XCTUnwrap(field.value as? String)
+            let deletes = String(repeating: XCUIKeyboardKey.delete.rawValue, count: initialName.count)
+            field.typeText(deletes + filesFolder)
+            let replaced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                field.exists && (field.value as? String) == self.filesFolder
+            }, object: nil)
+            let result = XCTWaiter.wait(for: [replaced], timeout: 30)
+            // Read again outside the predicate waiter, including when it
+            // interrupted a pending AX query. Only the exact UUID name passes.
+            let actualName = field.value as? String
+            print("SYSTEM_FILES_RENAME initial=\(initialName) expected=\(filesFolder) actual=\(actualName ?? "<missing>") result=\(result.rawValue)")
+            try require((result == .completed || result == .timedOut) && actualName == filesFolder,
+                        app, "folder-name-replaced")
+            capture(app, "40-files--ui-folder-name-replaced")
             let canFinish = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 done.exists && done.isEnabled && done.isHittable
             }, object: nil)
