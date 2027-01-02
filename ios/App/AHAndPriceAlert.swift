@@ -163,6 +163,27 @@ enum PriceAlertEngine {
 
 // MARK: - AH溢价卡（收进个股详情；无可靠对应不显示整卡）
 
+struct AHResearchEntry: View {
+    let stock: StockRef
+    var body: some View {
+        if let pair = AHPremium.pair(for: stock) {
+            NavigationLink {
+                AppPage(title: "AH对照") {
+                    Text("\(stock.name) · \(stock.displayCode) · \(stock.market.currencyCode)")
+                        .accessibilityIdentifier("research-ah-stock-context")
+                    AHPremiumCard(stock: stock)
+                }
+            } label: {
+                IconRow(icon: "arrow.left.arrow.right", title: "AH对照", sub: "A股\(pair.aCode) / H股\(pair.hkCode).HK · 核对来源时刻")
+            }.frame(minHeight: 44).accessibilityIdentifier("research-ah-entry")
+        } else {
+            Text("AH对照不适用：此标的不在已有配对表中，不按名称猜配对。")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .accessibilityIdentifier("research-ah-not-applicable")
+        }
+    }
+}
+
 struct AHPremiumCard: View {
     @EnvironmentObject var vm: AppViewModel
     let stock: StockRef

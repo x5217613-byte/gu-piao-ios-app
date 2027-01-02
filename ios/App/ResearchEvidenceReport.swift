@@ -113,6 +113,7 @@ struct ResearchEvidenceReportPage: View {
             }
             SpaceCard {
                 Text("原结果与参数入口").font(.headline)
+                AHResearchEntry(stock: stock)
                 NavigationLink("查看原体检") { StockHealthPage(context: StockPageContext(stock: stock)) }.frame(minHeight: 44)
                 NavigationLink("查看原相似历史") { SimilarHistoryPage(context: StockPageContext(stock: stock)) }.frame(minHeight: 44)
                 NavigationLink("查看原仓位风险") { StockPositionRiskPage(context: StockPageContext(stock: stock)) }.frame(minHeight: 44)

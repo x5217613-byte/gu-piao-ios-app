@@ -1,0 +1,184 @@
+import XCTest
+
+final class FilesAndAHInteractionTests: XCTestCase {
+    override func setUp() { super.setUp(); continueAfterFailure = false }
+
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        let shot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        guard let directory = ProcessInfo.processInfo.environment["GUPIAO_RENDER_DIR"] else {
+            XCTFail("Missing evidence directory"); return
+        }
+        do { try shot.pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png")) }
+        catch { XCTFail("Evidence write failed: \(error)") }
+    }
+    private func require(_ condition: Bool, _ app: XCUIApplication, _ stage: String) throws {
+        guard condition else {
+            print("SYSTEM_FILES_BLOCKED stage=\(stage)\n\(app.debugDescription)")
+            capture(app, "40-files--ui-blocked-" + stage)
+            throw NSError(domain: "SystemFilesUI", code: 1, userInfo: [NSLocalizedDescriptionKey: stage])
+        }
+    }
+    private func launch(research: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["GUPIAO_UI_TEST_MODE"] = "1"
+        app.launchEnvironment["GUPIAO_UI_TEST_SESSION"] = UUID().uuidString
+        app.launchEnvironment["GUPIAO_UI_TEST_LEDGER_CONTROLS"] = "1"
+        if research { app.launchEnvironment["GUPIAO_UI_TEST_RESEARCH_FIXTURE"] = "1" }
+        app.launch(); return app
+    }
+    private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
+        for _ in 0..<18 {
+            let scroll = app.scrollViews.firstMatch
+            XCTAssertTrue(scroll.exists, app.debugDescription)
+            let bottom = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : scroll.frame.maxY
+            let top = app.navigationBars.firstMatch.frame.maxY
+            if element.exists && element.isHittable && element.frame.minY >= top && element.frame.maxY <= bottom { return }
+            if element.exists && element.frame.minY < top { scroll.swipeDown() }
+            else { scroll.swipeUp() }
+        }
+        XCTAssertTrue(element.exists && element.isHittable, app.debugDescription)
+    }
+    private func named(_ names: [String], _ app: XCUIApplication) -> XCUIElement {
+        let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: names.map {
+            NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", $0, $0 + ",", $0 + "，")
+        })
+        let button = app.buttons.matching(predicate).firstMatch
+        if button.exists { return button }
+        let cell = app.cells.matching(predicate).firstMatch
+        if cell.exists { return cell }
+        return app.descendants(matching: .any).matching(predicate).firstMatch
+    }
+    private func waitFor(_ names: [String], _ app: XCUIApplication, _ stage: String) throws -> XCUIElement {
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let item = self.named(names, app)
+            return item.exists && item.isHittable && item.isEnabled
+        }, object: nil)
+        try require(XCTWaiter.wait(for: [ready], timeout: 15) == .completed, app, stage)
+        return named(names, app)
+    }
+    private func openSave(_ app: XCUIApplication, phase: String) throws {
+        let share = app.buttons["分享/保存备份文件"]; reveal(share, app); share.tap()
+        let save = try waitFor(["Save to Files", "存储到文件", "存储到“文件”"], app, "save-action")
+        capture(app, "40-files--ui-\(phase)-save-action")
+        save.tap()
+        _ = try waitFor(["Cancel", "取消"], app, "save-picker")
+        print("SYSTEM_FILES_SAVE_PICKER\n\(app.debugDescription)")
+        capture(app, "40-files--ui-\(phase)-save-picker")
+    }
+    private func localDocuments(_ app: XCUIApplication, phase: String) throws {
+        // Navigate only through the actual system provider. No app-side Documents
+        // write, URL injection, decoder call or test-owned picker is a substitute.
+        for _ in 0..<6 {
+            let local = named(["On My iPhone", "在我的 iPhone 上", "我的 iPhone"], app)
+            if local.exists && local.isHittable { local.tap(); break }
+            let browse = named(["Browse", "浏览", "Locations", "位置"], app)
+            if browse.exists && browse.isHittable { browse.tap(); continue }
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            if back.exists && back.isHittable && !["Cancel", "取消"].contains(back.label) { back.tap(); continue }
+            break
+        }
+        let folder = try waitFor(["股票量化"], app, "local-app-folder")
+        folder.tap()
+        print("SYSTEM_FILES_LOCAL_DOCUMENTS\n\(app.debugDescription)")
+        capture(app, "40-files--ui-\(phase)-local-documents")
+    }
+    func test40SystemSaveToFilesCancelSaveReopenAndRestorePreviewCancel() throws {
+        let app = launch()
+        let hash = app.staticTexts["test-disk-hash"].label
+        let revision = app.staticTexts["test-ledger-revision"].label
+        XCTAssertFalse(hash.isEmpty)
+        app.tabBars.buttons["更多"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "备份与恢复")).firstMatch.tap()
+        app.buttons["导出备份"].tap()
+        let details = app.buttons["backup-export-details"]; reveal(details, app); details.tap()
+        let expected = app.staticTexts["backup-export-integrity"].label
+        let filename = app.staticTexts["backup-export-filename"].label
+        XCTAssertTrue(expected.hasPrefix("v2|")); XCTAssertTrue(filename.hasSuffix(".json"))
+        XCTAssertEqual(expected.split(separator: "|").count, 3)
+        print("SYSTEM_FILES_EXPORTED filename=\(filename) integrity=\(expected)")
+
+        try openSave(app, phase: "cancel")
+        let cancel = try waitFor(["Cancel", "取消"], app, "save-cancel")
+        cancel.tap()
+        // A cancelled Save to Files must not become an externally-saved receipt.
+        let shareSheet = app.otherElements["ActivityListView"].firstMatch
+        let close = shareSheet.buttons["header.closeButton"].firstMatch
+        if close.waitForExistence(timeout: 3) && close.isHittable { close.tap() }
+        try require(app.buttons["分享/保存备份文件"].waitForExistence(timeout: 5), app, "cancel-return")
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
+        XCTAssertFalse(app.staticTexts["外部文件已保存"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "打开分享不代表已另存")).firstMatch.exists)
+        capture(app, "40-files--ui-save-cancel-no-receipt")
+
+        try openSave(app, phase: "confirm")
+        try localDocuments(app, phase: "save")
+        let save = try waitFor(["Save", "存储", "保存"], app, "local-save-confirm")
+        capture(app, "40-files--ui-before-system-save")
+        save.tap()
+        try require(app.buttons["分享/保存备份文件"].waitForExistence(timeout: 10), app, "system-save-return")
+        capture(app, "40-files--ui-system-save-return")
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        // Switch to replace only to allow a same-account preview. Never confirm it.
+        let mode = app.buttons["backup-restore-mode"]; reveal(mode, app); mode.tap()
+        app.buttons["覆盖（保留安全边界）"].tap()
+        let choose = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "选择备份恢复")).firstMatch
+        reveal(choose, app); choose.tap()
+        _ = try waitFor(["Cancel", "取消"], app, "reopen-picker")
+        print("SYSTEM_FILES_REOPEN_PICKER\n\(app.debugDescription)")
+        capture(app, "40-files--ui-reopen-picker")
+        try localDocuments(app, phase: "reopen")
+        let stem = String(filename.dropLast(5))
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", stem)).firstMatch
+        try require(file.waitForExistence(timeout: 10) && file.isHittable, app, "saved-file-visible")
+        capture(app, "40-files--ui-saved-file-visible")
+        file.tap()
+        try require(app.navigationBars["恢复预览"].waitForExistence(timeout: 10), app, "production-preview")
+        let imported = app.buttons["backup-import-details"]; reveal(imported, app); imported.tap()
+        let actual = app.staticTexts["backup-import-integrity"].label
+        XCTAssertEqual(actual, expected, "Production fileImporter must read the exact bytes saved through system Files")
+        XCTAssertEqual(app.staticTexts["backup-import-filename"].label, filename)
+        print("SYSTEM_FILES_REOPEN_MATCH filename=\(filename) exported=\(expected) imported=\(actual)")
+        capture(app, "41-files--ui-selected-byte-hash-version")
+        let restoreCancel = app.buttons["取消，保留当前数据"]; reveal(restoreCancel, app); restoreCancel.tap()
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+        XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
+        capture(app, "40-files--ui-reopen-preview-cancel-unchanged")
+    }
+
+    func test08AHResearchAndReportKeepOriginalStockAndReadOnlyLedger() {
+        for name in ["演示AH配对A股", "演示AH配对H股", "测试夹具ETF"] {
+            let paired = name != "测试夹具ETF", app = launch(research: paired)
+            let hash = app.staticTexts["test-disk-hash"].label
+            let revision = app.staticTexts["test-ledger-revision"].label
+            app.tabBars.buttons["自选"].tap()
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.tap()
+            app.buttons["研究"].tap()
+            for inReport in [false, true] {
+                if inReport { let report = app.buttons["查看报告"]; reveal(report, app); report.tap() }
+                if paired {
+                    let entry = app.buttons["research-ah-entry"]; reveal(entry, app); entry.tap()
+                    XCTAssertTrue(app.navigationBars["AH对照"].waitForExistence(timeout: 5))
+                    let context = app.staticTexts["research-ah-stock-context"].label
+                    XCTAssertTrue(context.contains(name))
+                    XCTAssertTrue(context.contains(name == "演示AH配对A股" ? "601318" : "02318"))
+                    XCTAssertTrue(context.contains(name == "演示AH配对A股" ? "CNY" : "HKD"))
+                    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "A股601318 / H股02318.HK")).firstMatch.exists)
+                    capture(app, "08-ah--ui-\(name == "演示AH配对A股" ? "a" : "h")-\(inReport ? "report" : "research")-context")
+                    app.navigationBars.buttons.element(boundBy: 0).tap()
+                } else {
+                    let unavailable = app.staticTexts["research-ah-not-applicable"]; reveal(unavailable, app)
+                    XCTAssertTrue(unavailable.label.contains("不适用"))
+                    XCTAssertFalse(app.buttons["research-ah-entry"].exists)
+                    capture(app, "08-ah--ui-nonpair-\(inReport ? "report" : "research")")
+                }
+                XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
+                XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
+            }
+            app.terminate()
+        }
+    }
+}

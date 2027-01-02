@@ -709,6 +709,8 @@ struct BackupView: View {
     @AppStorage("appAppearanceGPT") private var appearancePreference = ""
     @AppStorage("appAccentGPT") private var accentPreference = ""
     @State private var exportURL: URL? = nil
+    @State private var exportIntegrity: BackupFileIntegrity?
+    @State private var importIntegrity: BackupFileIntegrity?
     @State private var showImporter = false
     @State private var pending: BackupPayload? = nil
     @State private var restorePlan: LedgerRestorePlan? = nil
@@ -740,6 +742,7 @@ struct BackupView: View {
                             .font(.body.bold())
                     }
                 }
+                if let exportIntegrity { BackupFileIntegrityView(integrity: exportIntegrity, prefix: "backup-export") }
                 Divider()
                 Picker("恢复方式", selection: $restoreMode) {
                     Text("覆盖（保留安全边界）").tag("replace")
@@ -750,6 +753,7 @@ struct BackupView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 if let pre = preImport {
                     Button("恢复导入前的数据（\(pre.accounts.count) 户 · \(pre.watchlist.count) 只自选）") {
+                        importIntegrity = nil
                         do { restorePlan = try vm.previewRestore(pre, mode: "replace"); pending = pre }
                         catch { msg = "未生成恢复预览：\(error.localizedDescription)" }
                     }
@@ -766,6 +770,7 @@ struct BackupView: View {
                         Text(record.createdAt.formatted(date: .numeric, time: .standard))
                         Text("\(record.bytes)字节 · \(FileManager.default.fileExists(atPath: backupHistory.url(record).path) ? "本机文件已生成；未确认外部另存" : "本机文件缺失，不能恢复")").font(.caption)
                         Button("预览恢复此备份") {
+                            importIntegrity = nil
                             do {
                                 let payload = try backupHistory.payload(record)
                                 restorePlan = try vm.previewRestore(payload, mode: restoreMode); pending = payload
@@ -781,7 +786,7 @@ struct BackupView: View {
         .alert("清除本机生成的备份副本？", isPresented: $clearConfirmation) {
             Button("取消", role: .cancel) {}
             Button("确认清除副本", role: .destructive) {
-                do { try backupHistory.clearGeneratedCopies(); history = backupHistory.records(); exportURL = nil; lastGenerated = 0; msg = "本机生成副本已清除，当前账本和账户未改变。" }
+                do { try backupHistory.clearGeneratedCopies(); history = backupHistory.records(); exportURL = nil; exportIntegrity = nil; lastGenerated = 0; msg = "本机生成副本已清除，当前账本和账户未改变。" }
                 catch { history = backupHistory.records(); msg = "部分副本无法清除；当前账本和账户未改变，请核对本机文件。" }
             }
         } message: { Text("仅删除这些本机生成副本与历史记录；不删除当前账本、账户、导入前恢复点或您已另存到外部的文件。请先确认需要的副本已另存。") }
@@ -791,10 +796,10 @@ struct BackupView: View {
                       allowedContentTypes: [.json]) { result in
             handleImport(result)
         }
-        .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil; restorePlan = nil } })) {
+        .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil; restorePlan = nil; importIntegrity = nil } })) {
             NavigationStack {
                 if let payload = pending, let plan = restorePlan {
-                    RestorePreviewPage(payload: payload, plan: plan) {
+                    RestorePreviewPage(payload: payload, plan: plan, fileIntegrity: importIntegrity) {
                         if vm.confirmRestore(plan) {
                             msg = "恢复完成；安全暂停保留，不补过去成交"
                             restorePlan = nil; pending = nil
@@ -811,7 +816,10 @@ struct BackupView: View {
         if let problem = AppViewModel.backupProblem(payload) { msg = "未导出：\(problem)"; return }
         do {
             let record = try backupHistory.generate(payload)
-            exportURL = backupHistory.url(record); lastGenerated = record.createdAt.timeIntervalSince1970
+            let url = backupHistory.url(record)
+            let data = try Data(contentsOf: url)
+            exportURL = url; exportIntegrity = BackupFileIntegrity(url: url, data: data, version: payload.version)
+            lastGenerated = record.createdAt.timeIntervalSince1970
             history = backupHistory.records()
             msg = "备份文件已在本机生成；打开分享不代表已另存，请自行核对外部文件。"
         } catch {
@@ -820,6 +828,7 @@ struct BackupView: View {
     }
 
     private func handleImport(_ result: Result<URL, Error>) {
+        importIntegrity = nil
         guard case .success(let url) = result else {
             msg = "没选到文件"
             return
@@ -841,6 +850,7 @@ struct BackupView: View {
             msg = problem
             return
         }
+        importIntegrity = BackupFileIntegrity(url: url, data: data, version: payload.version)
         do {
             restorePlan = try vm.previewRestore(payload, mode: restoreMode)
             pending = payload

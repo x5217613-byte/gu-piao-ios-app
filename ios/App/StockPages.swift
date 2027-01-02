@@ -107,7 +107,7 @@ struct StockDetailView: View {
             NavigationLink { StockHealthPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "heart.text.square", title: "个股体检", sub: "真实已支持的五项数据") }
             NavigationLink { SimilarHistoryPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "chart.line.uptrend.xyaxis", title: "历史相似走势", sub: "实验 · 样本不足20不显示占比") }
             NavigationLink { RollingResearchPage(context: StockPageContext(stock: stock)) } label: { IconRow(icon: "arrow.triangle.2.circlepath", title: "滚动样本外验证", sub: "当前仅双均线真实实现") }
-            if AHPremium.pair(for: stock) != nil { NavigationLink { AppPage(title: "AH对照") { AHPremiumCard(stock: stock) } } label: { IconRow(icon: "arrow.left.arrow.right", title: "AH对照", sub: "仅已知配对，核对来源时刻") } }
+            AHResearchEntry(stock: stock)
             NavigationLink("查看报告") { ResearchEvidenceReportPage(stock: stock) }.buttonStyle(PrimaryPageButtonStyle()).frame(minHeight: 48)
             Text("只读已有证据与缺项；不同币种、时点和实验结果分开，不拼凑综合评分或买卖结论。").font(.caption).foregroundStyle(.secondary)
         }.buttonStyle(.plain)

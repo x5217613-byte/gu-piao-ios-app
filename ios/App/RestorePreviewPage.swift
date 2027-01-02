@@ -4,6 +4,7 @@ struct RestorePreviewPage: View {
     @EnvironmentObject var vm: AppViewModel
     let payload: BackupPayload
     let plan: LedgerRestorePlan
+    let fileIntegrity: BackupFileIntegrity?
     let confirm: () -> Void
     let cancel: () -> Void
     @State private var overwriteAcknowledged = false
@@ -11,8 +12,9 @@ struct RestorePreviewPage: View {
     @State private var modeError: String?
     @State private var previewStatus = ""
     @State private var selectedMode: String
-    init(payload: BackupPayload, plan: LedgerRestorePlan, confirm: @escaping () -> Void, cancel: @escaping () -> Void) {
+    init(payload: BackupPayload, plan: LedgerRestorePlan, fileIntegrity: BackupFileIntegrity? = nil, confirm: @escaping () -> Void, cancel: @escaping () -> Void) {
         self.payload = payload; self.plan = plan; self.confirm = confirm; self.cancel = cancel
+        self.fileIntegrity = fileIntegrity
         _selectedMode = State(initialValue: plan.mode)
     }
     private var activePlan: LedgerRestorePlan { replacementPlan ?? plan }
@@ -26,6 +28,7 @@ struct RestorePreviewPage: View {
             #endif
             SpaceCard {
                 CardTitle(title: "核对备份", sub: "v\(payload.version) · \(backupDateText)")
+                if let fileIntegrity { BackupFileIntegrityView(integrity: fileIntegrity, prefix: "backup-import") }
                 Picker("恢复方式", selection: Binding(get: { selectedMode }, set: { mode in
                     selectedMode = mode
                     overwriteAcknowledged = false
