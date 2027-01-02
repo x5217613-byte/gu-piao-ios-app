@@ -1,6 +1,12 @@
 name: Build unsigned IPA
 on:
   workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        required: true
+        default: full
+        options: [full, test40, files-ah]
   push:
     branches: [main]
     tags: ['v*']
@@ -8,6 +14,7 @@ permissions:
   contents: write
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || (inputs.scope || 'full') == 'full'
     # Isolated branch manual validation only: avoid arm64 capacity failure; release/push runner unchanged.
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/account-safety-foundation' && 'macos-15-intel' || 'macos-latest' }}
     # Only this isolated manual candidate needs time for the full render and UI suites.
@@ -107,3 +114,57 @@ jobs:
         with:
           files: GuPiao-unsigned.ipa
           generate_release_notes: true
+
+  debug-tests:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/account-safety-foundation'
+      && (inputs.scope || 'full') != 'full'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - name: Validate branch and filter
+      env:
+        DEBUG_SCOPE: ${{ inputs.scope }}
+      run: "set -euo pipefail\ntest \"$GITHUB_REF\" = refs/heads/fix/account-safety-foundation\n\
+        case \"$DEBUG_SCOPE\" in\n  test40) TARGET='GuPiaoUITests/FilesAndAHInteractionTests/test40SystemSaveToFilesCancelSaveReopenAndRestorePreviewCancel'\
+        \ ;;\n  files-ah) TARGET='GuPiaoUITests/FilesAndAHInteractionTests' ;;\n  *)\
+        \ exit 1 ;;\nesac\necho \"DEBUG_ONLY SHA=$GITHUB_SHA FILTER=$TARGET\"\necho\
+        \ \"DEBUG_TEST_TARGET=$TARGET\" >> \"$GITHUB_ENV\"\n"
+    - name: Install XcodeGen
+      run: brew install xcodegen
+    - name: Generate isolated scheme
+      working-directory: ios
+      run: 'xcodegen generate
+  
+        python3 scripts/configure-isolated-test-scheme.py
+  
+        '
+    - name: Run selected debug tests only
+      working-directory: ios
+      run: 'set -euo pipefail
+  
+        UDID="$(xcrun simctl list devices available --json | python3 -c ''import json,sys;
+        d=json.load(sys.stdin); c=sorted((r,x["name"],x["udid"]) for r,v in d["devices"].items()
+        if "iOS" in r for x in v if x.get("isAvailable") and x.get("name","").startswith("iPhone"));
+        assert c,"No available iPhone simulator"; print(c[-1][2])'')"
+  
+        xcodebuild test -project GuPiao.xcodeproj -scheme GuPiao -configuration Debug
+        -destination "platform=iOS Simulator,id=$UDID" "-only-testing:$DEBUG_TEST_TARGET"
+        -derivedDataPath build-debug-tests -resultBundlePath DebugTestResults.xcresult
+        CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+  
+        '
+    - name: Upload debug evidence only
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: files-ah-debug-${{ inputs.scope }}-${{ github.sha }}
+        path: 'ios/RenderEvidence/
+  
+          ios/DebugTestResults.xcresult/
+  
+          '
+        if-no-files-found: warn
+        retention-days: 7
+    permissions:
+      contents: read
