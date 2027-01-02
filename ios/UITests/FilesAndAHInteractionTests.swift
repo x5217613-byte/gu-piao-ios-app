@@ -67,26 +67,37 @@ final class FilesAndAHInteractionTests: XCTestCase {
         let share = app.buttons["分享/保存备份文件"]; reveal(share, app); share.tap()
         let save = try waitFor(["Save to Files", "存储到文件", "存储到“文件”"], app, "save-action", within: app.otherElements["ActivityListView"].firstMatch)
         capture(app, "40-files--ui-\(phase)-save-action")
-        // actionGroupCell spans the icon, title and provider attribution. On the
-        // observed compact sheet its centre is outside the actual icon action.
+        // Tap once within the selected Files action, never replay the tap
+        // while the remote share sheet is handing off to the document picker.
         let icon = save.images["activityImageView"].firstMatch
         if save.elementType == .cell && icon.exists && icon.isHittable {
             print("SYSTEM_FILES_ACTION_TARGET cell=\(save.frame) icon=\(icon.frame)")
             icon.tap()
         } else { save.tap() }
-        // The actual failure hierarchy contains the document navigation shell
-        // and filename field while its remote navigation buttons are still absent.
-        // Observe the shell first, then its actionable Save; a fixed delay or
-        // existence of the shell alone cannot establish that saving is ready.
+        // First presentation can spend more than 20s in the share sheet.
+        // Share the existing 20s + 30s wait budget across both conditions.
+        // Measure only waiting time, excluding AX and screenshot collection.
         let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
-        try require(navigation.waitForExistence(timeout: 20), app, "save-picker-shell")
+        let pickerBudget: TimeInterval = 20 + 30
+        let start = ProcessInfo.processInfo.systemUptime
+        let hasShell = navigation.waitForExistence(timeout: pickerBudget)
+        let shellWait = ProcessInfo.processInfo.systemUptime - start
+        print("SYSTEM_FILES_HANDOFF phase=\(phase) shell=\(hasShell) wait=\(shellWait)")
+        try require(hasShell, app, "save-picker-shell")
         print("SYSTEM_FILES_PICKER_SHELL\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-picker-shell")
         let saveButton = navigation.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "存储", "保存"])).firstMatch
-        let actionable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let canSave = {
             saveButton.exists && saveButton.isEnabled && saveButton.isHittable
-        }, object: nil)
-        try require(XCTWaiter.wait(for: [actionable], timeout: 30) == .completed, app, "save-picker")
+        }
+        let remaining = max(0, pickerBudget - shellWait)
+        if remaining > 0 {
+            let actionable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in canSave() }, object: nil)
+            try require(XCTWaiter.wait(for: [actionable], timeout: remaining) == .completed, app, "save-picker")
+        } else {
+            // A remote AX query can return after its deadline.
+            try require(canSave(), app, "save-picker")
+        }
         print("SYSTEM_FILES_SAVE_PICKER\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-save-picker")
     }
