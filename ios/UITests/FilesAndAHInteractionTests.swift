@@ -1,6 +1,7 @@
 import XCTest
 
 final class FilesAndAHInteractionTests: XCTestCase {
+    private let filesFolder = "Backup-" + UUID().uuidString
     override func setUp() { super.setUp(); continueAfterFailure = false }
 
     private func capture(_ app: XCUIApplication, _ name: String) {
@@ -63,7 +64,7 @@ final class FilesAndAHInteractionTests: XCTestCase {
         let save = try waitFor(["Save to Files", "存储到文件", "存储到“文件”"], app, "save-action")
         capture(app, "40-files--ui-\(phase)-save-action")
         save.tap()
-        _ = try waitFor(["Cancel", "取消"], app, "save-picker")
+        _ = try waitFor(["Save", "存储", "保存"], app, "save-picker")
         print("SYSTEM_FILES_SAVE_PICKER\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-save-picker")
     }
@@ -79,7 +80,18 @@ final class FilesAndAHInteractionTests: XCTestCase {
             if back.exists && back.isHittable && !["Cancel", "取消"].contains(back.label) { back.tap(); continue }
             break
         }
-        let folder = try waitFor(["股票量化"], app, "local-app-folder")
+        if phase == "save" {
+            let more = try waitFor(["More", "更多"], app, "local-more")
+            more.tap()
+            let create = try waitFor(["New Folder", "新建文件夹"], app, "new-folder")
+            create.tap()
+            let field = app.textFields.firstMatch
+            try require(field.waitForExistence(timeout: 5), app, "folder-name")
+            field.tap(); field.typeText(filesFolder)
+            let done = try waitFor(["Done", "完成", "Create", "创建"], app, "folder-create")
+            done.tap()
+        }
+        let folder = try waitFor([filesFolder], app, "local-random-folder")
         folder.tap()
         print("SYSTEM_FILES_LOCAL_DOCUMENTS\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-local-documents")
@@ -100,8 +112,15 @@ final class FilesAndAHInteractionTests: XCTestCase {
         print("SYSTEM_FILES_EXPORTED filename=\(filename) integrity=\(expected)")
 
         try openSave(app, phase: "cancel")
-        let cancel = try waitFor(["Cancel", "取消"], app, "save-cancel")
-        cancel.tap()
+        let cancel = named(["Cancel", "取消"], app)
+        if cancel.exists && cancel.isHittable { cancel.tap() }
+        else {
+            // The observed system save sheet has Browse/More/Save and no Cancel.
+            // Dismiss its actual sheet with the native downward drag instead.
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: 187, dy: 45)).press(forDuration: 0.1,
+                thenDragTo: origin.withOffset(CGVector(dx: 187, dy: 640)))
+        }
         // A cancelled Save to Files must not become an externally-saved receipt.
         let shareSheet = app.otherElements["ActivityListView"].firstMatch
         let close = shareSheet.buttons["header.closeButton"].firstMatch
