@@ -41,7 +41,7 @@ final class FilesAndAHInteractionTests: XCTestCase {
         }
         XCTAssertTrue(element.exists && element.isHittable, app.debugDescription)
     }
-    private func named(_ names: [String], _ app: XCUIApplication) -> XCUIElement {
+    private func named(_ names: [String], _ app: XCUIElement) -> XCUIElement {
         let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: names.map {
             NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", $0, $0 + ",", $0 + "，")
         })
@@ -51,17 +51,17 @@ final class FilesAndAHInteractionTests: XCTestCase {
         if cell.exists { return cell }
         return app.descendants(matching: .any).matching(predicate).firstMatch
     }
-    private func waitFor(_ names: [String], _ app: XCUIApplication, _ stage: String) throws -> XCUIElement {
+    private func waitFor(_ names: [String], _ app: XCUIApplication, _ stage: String, within scope: XCUIElement? = nil) throws -> XCUIElement {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let item = self.named(names, app)
+            let item = self.named(names, scope ?? app)
             return item.exists && item.isHittable && item.isEnabled
         }, object: nil)
         try require(XCTWaiter.wait(for: [ready], timeout: 15) == .completed, app, stage)
-        return named(names, app)
+        return named(names, scope ?? app)
     }
     private func openSave(_ app: XCUIApplication, phase: String) throws {
         let share = app.buttons["分享/保存备份文件"]; reveal(share, app); share.tap()
-        let save = try waitFor(["Save to Files", "存储到文件", "存储到“文件”"], app, "save-action")
+        let save = try waitFor(["Save to Files", "存储到文件", "存储到“文件”"], app, "save-action", within: app.otherElements["ActivityListView"].firstMatch)
         capture(app, "40-files--ui-\(phase)-save-action")
         // actionGroupCell spans the icon, title and provider attribution. On the
         // observed compact sheet its centre is outside the actual icon action.
@@ -92,11 +92,13 @@ final class FilesAndAHInteractionTests: XCTestCase {
         for _ in 0..<6 {
             let localRoot = app.otherElements.matching(NSPredicate(format: "identifier CONTAINS %@ AND identifier CONTAINS %@", "DOC.browsingRoot", "com.apple.FileProvider.LocalStorage")).firstMatch
             if localRoot.exists { break }
-            let local = named(["On My iPhone", "在我的 iPhone 上", "我的 iPhone"], app)
+            let picker = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.browsingRoot")).firstMatch
+            let local = named(["On My iPhone", "在我的 iPhone 上", "我的 iPhone"], picker)
             if local.exists && local.isHittable { local.tap(); break }
-            let browse = named(["Browse", "浏览", "Locations", "位置"], app)
+            let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+            let browse = named(["Browse", "浏览", "Locations", "位置"], navigation)
             if browse.exists && browse.isHittable { browse.tap(); continue }
-            let back = app.navigationBars.buttons.element(boundBy: 0)
+            let back = navigation.buttons["BackButton"]
             if back.exists && back.isHittable && !["Cancel", "取消"].contains(back.label) { back.tap(); continue }
             break
         }
@@ -107,15 +109,19 @@ final class FilesAndAHInteractionTests: XCTestCase {
             }, object: nil)
             try require(XCTWaiter.wait(for: [ready], timeout: 15) == .completed, app, "local-more")
             more.tap()
-            let create = try waitFor(["New Folder", "新建文件夹"], app, "new-folder")
+            // Overflow commands live in a separate system menu, not the bar.
+            let menu = app.menus.firstMatch.exists ? app.menus.firstMatch : app.sheets.firstMatch
+            let create = try waitFor(["New Folder", "新建文件夹"], app, "new-folder", within: menu)
             create.tap()
-            let field = app.textFields.firstMatch
+            let dialog = app.alerts.firstMatch
+            let field = dialog.textFields.firstMatch
             try require(field.waitForExistence(timeout: 5), app, "folder-name")
             field.tap(); field.typeText(filesFolder)
-            let done = try waitFor(["Done", "完成", "Create", "创建"], app, "folder-create")
+            let done = try waitFor(["Done", "完成", "Create", "创建"], app, "folder-create", within: dialog)
             done.tap()
         }
-        let folder = try waitFor([filesFolder], app, "local-random-folder")
+        let picker = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.browsingRoot")).firstMatch
+        let folder = try waitFor([filesFolder], app, "local-random-folder", within: picker)
         folder.tap()
         print("SYSTEM_FILES_LOCAL_DOCUMENTS\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-local-documents")
@@ -136,7 +142,7 @@ final class FilesAndAHInteractionTests: XCTestCase {
         print("SYSTEM_FILES_EXPORTED filename=\(filename) integrity=\(expected)")
 
         try openSave(app, phase: "cancel")
-        let cancel = named(["Cancel", "取消"], app)
+        let cancel = named(["Cancel", "取消"], app.navigationBars["FullDocumentManagerViewControllerNavigationBar"])
         if cancel.exists && cancel.isHittable { cancel.tap() }
         else {
             // The observed local-location page exposes Browse, not Cancel, and
@@ -148,7 +154,7 @@ final class FilesAndAHInteractionTests: XCTestCase {
             browse.tap()
             print("SYSTEM_FILES_CANCEL_ROOT\n\(app.debugDescription)")
             capture(app, "40-files--ui-cancel-browse-root")
-            let rootCancel = try waitFor(["Cancel", "取消"], app, "cancel-root-action")
+            let rootCancel = try waitFor(["Cancel", "取消"], app, "cancel-root-action", within: navigation)
             rootCancel.tap()
         }
         try require(app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].waitForNonExistence(timeout: 10), app, "save-cancel-dismiss")
@@ -165,7 +171,7 @@ final class FilesAndAHInteractionTests: XCTestCase {
 
         try openSave(app, phase: "confirm")
         try localDocuments(app, phase: "save")
-        let save = try waitFor(["Save", "存储", "保存"], app, "local-save-confirm")
+        let save = try waitFor(["Save", "存储", "保存"], app, "local-save-confirm", within: app.navigationBars["FullDocumentManagerViewControllerNavigationBar"])
         capture(app, "40-files--ui-before-system-save")
         save.tap()
         try require(app.buttons["分享/保存备份文件"].waitForExistence(timeout: 10), app, "system-save-return")
@@ -176,12 +182,13 @@ final class FilesAndAHInteractionTests: XCTestCase {
         app.buttons["覆盖（保留安全边界）"].tap()
         let choose = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "选择备份恢复")).firstMatch
         reveal(choose, app); choose.tap()
-        _ = try waitFor(["Cancel", "取消"], app, "reopen-picker")
+        _ = try waitFor(["Cancel", "取消"], app, "reopen-picker", within: app.navigationBars["FullDocumentManagerViewControllerNavigationBar"])
         print("SYSTEM_FILES_REOPEN_PICKER\n\(app.debugDescription)")
         capture(app, "40-files--ui-reopen-picker")
         try localDocuments(app, phase: "reopen")
         let stem = String(filename.dropLast(5))
-        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", stem)).firstMatch
+        let picker = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.browsingRoot")).firstMatch
+        let file = picker.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", stem)).firstMatch
         try require(file.waitForExistence(timeout: 10) && file.isHittable, app, "saved-file-visible")
         capture(app, "40-files--ui-saved-file-visible")
         file.tap()
