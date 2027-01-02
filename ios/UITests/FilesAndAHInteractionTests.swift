@@ -114,7 +114,9 @@ final class FilesAndAHInteractionTests: XCTestCase {
             try require(XCTWaiter.wait(for: [ready], timeout: 15) == .completed, app, "local-more")
             more.tap()
             // Overflow commands live in a separate system menu, not the bar.
-            let menu = app.menus.firstMatch.exists ? app.menus.firstMatch : app.sheets.firstMatch
+            // This Files overflow is exposed as a CollectionView of Cells,
+            // identified by its DOC.sortMenuButton descendants, not Menu/Sheet.
+            let menu = app.collectionViews.containing(.button, identifier: "DOC.sortMenuButton.kind").firstMatch
             let create = try waitFor(["New Folder", "新建文件夹"], app, "new-folder", within: menu)
             create.tap()
             let dialog = app.alerts.firstMatch
