@@ -70,7 +70,19 @@ final class FilesAndAHInteractionTests: XCTestCase {
             print("SYSTEM_FILES_ACTION_TARGET cell=\(save.frame) icon=\(icon.frame)")
             icon.tap()
         } else { save.tap() }
-        _ = try waitFor(["Save", "存储", "保存"], app, "save-picker")
+        // The actual failure hierarchy contains the document navigation shell
+        // and filename field while its remote navigation buttons are still absent.
+        // Observe the shell first, then its actionable Save; a fixed delay or
+        // existence of the shell alone cannot establish that saving is ready.
+        let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        try require(navigation.waitForExistence(timeout: 20), app, "save-picker-shell")
+        print("SYSTEM_FILES_PICKER_SHELL\n\(app.debugDescription)")
+        capture(app, "40-files--ui-\(phase)-picker-shell")
+        let saveButton = navigation.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "存储", "保存"])).firstMatch
+        let actionable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            saveButton.exists && saveButton.isEnabled && saveButton.isHittable
+        }, object: nil)
+        try require(XCTWaiter.wait(for: [actionable], timeout: 30) == .completed, app, "save-picker")
         print("SYSTEM_FILES_SAVE_PICKER\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-save-picker")
     }
