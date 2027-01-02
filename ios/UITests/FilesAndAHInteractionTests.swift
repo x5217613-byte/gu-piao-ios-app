@@ -11,7 +11,11 @@ final class FilesAndAHInteractionTests: XCTestCase {
         guard let directory = ProcessInfo.processInfo.environment["GUPIAO_RENDER_DIR"] else {
             XCTFail("Missing evidence directory"); return
         }
-        do { try shot.pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png")) }
+        do {
+            let output = URL(fileURLWithPath: directory, isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            try shot.pngRepresentation.write(to: output.appendingPathComponent(name + ".png"))
+        }
         catch { XCTFail("Evidence write failed: \(error)") }
     }
     private func require(_ condition: Bool, _ app: XCUIApplication, _ stage: String) throws {
