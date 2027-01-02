@@ -135,15 +135,16 @@ final class FilesAndAHInteractionTests: XCTestCase {
         else {
             // The observed system save sheet has Browse/More/Save and no Cancel.
             // Dismiss its actual sheet with the native downward drag instead.
-            let origin = app.coordinate(withNormalizedOffset: .zero)
-            origin.withOffset(CGVector(dx: 187, dy: 45)).press(forDuration: 0.1,
-                thenDragTo: origin.withOffset(CGVector(dx: 187, dy: 640)))
+            let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+            navigation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.1,
+                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96)))
         }
+        try require(app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].waitForNonExistence(timeout: 10), app, "save-cancel-dismiss")
         // A cancelled Save to Files must not become an externally-saved receipt.
         let shareSheet = app.otherElements["ActivityListView"].firstMatch
         let close = shareSheet.buttons["header.closeButton"].firstMatch
         if close.waitForExistence(timeout: 3) && close.isHittable { close.tap() }
-        try require(app.buttons["分享/保存备份文件"].waitForExistence(timeout: 5), app, "cancel-return")
+        _ = try waitFor(["分享/保存备份文件"], app, "cancel-return")
         XCTAssertEqual(app.staticTexts["test-disk-hash"].label, hash)
         XCTAssertEqual(app.staticTexts["test-ledger-revision"].label, revision)
         XCTAssertFalse(app.staticTexts["外部文件已保存"].exists)
