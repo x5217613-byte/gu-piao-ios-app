@@ -150,11 +150,19 @@ final class FilesAndAHInteractionTests: XCTestCase {
             }, object: nil)
             try require(XCTWaiter.wait(for: [ready], timeout: 15) == .completed, app, "local-more")
             more.tap()
-            // Overflow commands live in a separate system menu, not the bar.
-            // This Files overflow is exposed as a CollectionView of Cells,
-            // identified by its DOC.sortMenuButton descendants, not Menu/Sheet.
-            let menu = app.collectionViews.containing(.button, identifier: "DOC.sortMenuButton.kind").firstMatch
-            let create = try waitFor(["New Folder", "新建文件夹"], app, "new-folder", within: menu)
+            // Files took ~13 s to present this menu. Resolve its unique command
+            // once, then check interaction separately from the remote transition.
+            let menu = app.collectionViews.containing(.button, identifier: "DOC.sortMenuButton.kind").element
+            let create = menu.buttons.matching(NSPredicate(format: "label IN %@", ["New Folder", "新建文件夹"])).element
+            let start = ProcessInfo.processInfo.systemUptime
+            let appeared = create.waitForExistence(timeout: 15)
+            print("SYSTEM_FILES_NEW_FOLDER appeared=\(appeared) wait=\(ProcessInfo.processInfo.systemUptime - start)")
+            try require(appeared, app, "new-folder")
+            let commandReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                create.isEnabled && create.isHittable
+            }, object: nil)
+            try require(XCTWaiter.wait(for: [commandReady], timeout: 15) == .completed, app, "new-folder-action")
+            capture(app, "40-files--ui-new-folder-action")
             create.tap()
             // Files selects the default name inline. Tapping again collapses
             // that selection. The separate Save As field names the JSON file.
