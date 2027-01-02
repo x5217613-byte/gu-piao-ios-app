@@ -1,4 +1,6 @@
 import XCTest
+import UIKit
+import Vision
 
 final class FilesAndAHInteractionTests: XCTestCase {
     private let filesFolder = "Backup-" + UUID().uuidString
@@ -127,6 +129,32 @@ final class FilesAndAHInteractionTests: XCTestCase {
         print("SYSTEM_FILES_SAVE_PICKER\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-save-picker")
     }
+    // The remote Files input window can draw the first-use tutorial while the
+    // host AX tree exposes only an offscreen inputView. Never tap by position
+    // alone. Require the actual tutorial and its single Continue caption.
+    private func visibleTypingTutorial(_ app: XCUIApplication, field: XCUIElement) throws -> XCUICoordinate? {
+        guard field.exists, field.isEnabled, field.isHittable,
+              let image = app.screenshot().image.cgImage else { return nil }
+        let height = image.height * 2 / 5
+        let region = CGRect(x: 0, y: CGFloat(image.height - height), width: CGFloat(image.width), height: CGFloat(height))
+        guard let keyboardImage = image.cropping(to: region) else { return nil }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        try VNImageRequestHandler(cgImage: keyboardImage, options: [:]).perform([request])
+        let lines = (request.results ?? []).compactMap { observation -> (String, CGRect)? in
+            guard let text = observation.topCandidates(1).first, text.confidence >= 0.8 else { return nil }
+            return (text.string.lowercased(), observation.boundingBox)
+        }.sorted { $0.1.midY > $1.1.midY }
+        let buttons = lines.filter { $0.0 == "continue" }
+        guard buttons.count == 1, let box = buttons.first?.1 else { return nil }
+        let message = lines.filter { $0.1.minY > box.maxY }.map { $0.0 }.joined(separator: " ")
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard message.contains("speed up your typing by sliding your finger across the letters to compose a word"),
+              field.exists else { return nil }
+        let y = 1 - box.midY * region.height / CGFloat(image.height)
+        return app.coordinate(withNormalizedOffset: CGVector(dx: box.midX, dy: y))
+    }
     private func localDocuments(_ app: XCUIApplication, phase: String) throws {
         // Navigate only through the actual system provider. No app-side Documents
         // write, URL injection, decoder call or test-owned picker is a substitute.
@@ -173,12 +201,25 @@ final class FilesAndAHInteractionTests: XCTestCase {
             let keyboardReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 introduction.exists || (done.exists && done.isHittable)
             }, object: nil)
-            try require(XCTWaiter.wait(for: [keyboardReady], timeout: 10) == .completed, app, "folder-keyboard")
-            if introduction.exists {
+            let keyboardState = XCTWaiter.wait(for: [keyboardReady], timeout: 10)
+            if keyboardState == .completed && introduction.exists {
                 let proceed = try waitFor(["Continue", "继续"], app, "folder-keyboard-intro", within: introduction)
                 proceed.tap()
                 try require(introduction.waitForNonExistence(timeout: 5), app, "folder-keyboard-dismiss")
+            } else if keyboardState == .timedOut {
+                capture(app, "40-files--ui-remote-keyboard-intro")
+                let proceed = try visibleTypingTutorial(app, field: field)
+                try require(proceed != nil, app, "folder-keyboard")
+                proceed?.tap()
+                print("SYSTEM_FILES_KEYBOARD_INTRO source=visible-tutorial")
+            } else {
+                try require(keyboardState == .completed, app, "folder-keyboard")
             }
+            let keyboardUsable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                !introduction.exists && done.exists && done.isHittable
+            }, object: nil)
+            try require(XCTWaiter.wait(for: [keyboardUsable], timeout: 10) == .completed, app, "folder-keyboard-ready")
+            capture(app, "40-files--ui-folder-keyboard-ready")
             field.typeText(filesFolder)
             try require((field.value as? String) == filesFolder, app, "folder-name-replaced")
             let canFinish = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
