@@ -118,14 +118,19 @@ final class FilesAndAHInteractionTests: XCTestCase {
         let canSave = {
             saveButton.exists && saveButton.isEnabled && saveButton.isHittable
         }
-        let remaining = max(0, pickerBudget - shellWait)
-        if remaining > 0 {
+        // The outer predicate waiter can interrupt the remote hit test and
+        // both XCTest retries. Give the live checks one uninterrupted pass.
+        // Only spend the remaining transition budget if Save isn't ready yet.
+        let checkStart = ProcessInfo.processInfo.systemUptime
+        var readyToSave = canSave()
+        let remaining = pickerBudget - shellWait - (ProcessInfo.processInfo.systemUptime - checkStart)
+        if !readyToSave && remaining > 0 {
             let actionable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in canSave() }, object: nil)
-            try require(XCTWaiter.wait(for: [actionable], timeout: remaining) == .completed, app, "save-picker")
-        } else {
-            // A remote AX query can return after its deadline.
-            try require(canSave(), app, "save-picker")
+            let result = XCTWaiter.wait(for: [actionable], timeout: remaining)
+            readyToSave = result == .completed || (result == .timedOut && canSave())
         }
+        print("SYSTEM_FILES_SAVE_READY phase=\(phase) actionable=\(readyToSave) wait=\(ProcessInfo.processInfo.systemUptime - checkStart)")
+        try require(readyToSave, app, "save-picker")
         print("SYSTEM_FILES_SAVE_PICKER\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-save-picker")
     }
