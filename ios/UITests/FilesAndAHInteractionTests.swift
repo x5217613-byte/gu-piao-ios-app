@@ -63,7 +63,13 @@ final class FilesAndAHInteractionTests: XCTestCase {
         let share = app.buttons["分享/保存备份文件"]; reveal(share, app); share.tap()
         let save = try waitFor(["Save to Files", "存储到文件", "存储到“文件”"], app, "save-action")
         capture(app, "40-files--ui-\(phase)-save-action")
-        save.tap()
+        // actionGroupCell spans the icon, title and provider attribution. On the
+        // observed compact sheet its centre is outside the actual icon action.
+        let icon = save.images["activityImageView"].firstMatch
+        if save.elementType == .cell && icon.exists && icon.isHittable {
+            print("SYSTEM_FILES_ACTION_TARGET cell=\(save.frame) icon=\(icon.frame)")
+            icon.tap()
+        } else { save.tap() }
         _ = try waitFor(["Save", "存储", "保存"], app, "save-picker")
         print("SYSTEM_FILES_SAVE_PICKER\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-save-picker")
