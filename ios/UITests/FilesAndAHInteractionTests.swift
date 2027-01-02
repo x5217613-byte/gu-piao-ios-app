@@ -243,23 +243,29 @@ final class FilesAndAHInteractionTests: XCTestCase {
         print("SYSTEM_FILES_STARTUP state=\(app.state.rawValue)\n\(app.debugDescription)")
         let hashNode = app.staticTexts["test-disk-hash"]
         let revisionNode = app.staticTexts["test-ledger-revision"]
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.state == .runningForeground && hashNode.exists && revisionNode.exists
-                && app.tabBars.buttons["更多"].exists
-        }, object: nil)
-        let didBecomeReady = XCTWaiter.wait(for: [ready], timeout: 15) == .completed
+        let more = app.tabBars.buttons["更多"]
+        // A shared predicate deadline interrupted the first remote AX query
+        // and both of XCTest's retries. Resolve each live node outside that
+        // waiter, with one bounded existence wait only if it is still absent.
+        func available(_ node: XCUIElement) -> Bool {
+            node.exists || node.waitForExistence(timeout: 15)
+        }
+        let didBecomeReady = app.wait(for: .runningForeground, timeout: 15)
+            && available(hashNode) && available(revisionNode) && available(more)
+            && app.state == .runningForeground
         if !didBecomeReady {
             capture(app, "40-files--ui-startup-not-ready")
             print("SYSTEM_FILES_STARTUP_FAILED state=\(app.state.rawValue)\n\(app.debugDescription)")
         }
         try require(didBecomeReady, app, "startup-fixture-ready")
-        let hash = app.staticTexts["test-disk-hash"].label
-        let revision = app.staticTexts["test-ledger-revision"].label
+        let hash = hashNode.label
+        let revision = revisionNode.label
         XCTAssertFalse(hash.isEmpty)
         XCTAssertEqual(hash.count, 64)
         XCTAssertTrue(hash.allSatisfy { $0.isHexDigit })
         XCTAssertFalse(revision.isEmpty)
-        app.tabBars.buttons["更多"].tap()
+        XCTAssertEqual(revision, "测试修订 1")
+        more.tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "备份与恢复")).firstMatch.tap()
         app.buttons["导出备份"].tap()
         let details = app.buttons["backup-export-details"]; reveal(details, app); details.tap()
