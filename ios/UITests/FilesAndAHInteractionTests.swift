@@ -221,20 +221,28 @@ final class FilesAndAHInteractionTests: XCTestCase {
         print("SYSTEM_FILES_EXPORTED filename=\(filename) integrity=\(expected)")
 
         try openSave(app, phase: "cancel")
-        let cancel = named(["Cancel", "取消"], app.navigationBars["FullDocumentManagerViewControllerNavigationBar"])
-        if cancel.exists && cancel.isHittable { cancel.tap() }
+        let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        let cancel = navigation.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"])).element
+        if cancel.exists && cancel.isEnabled && cancel.isHittable { cancel.tap() }
         else {
             // The observed local-location page exposes Browse, not Cancel, and
             // does not dismiss on a navigation-bar drag. Return through the
             // actual system BackButton and require an explicit cancel action.
-            let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
             let browse = navigation.buttons["BackButton"]
             try require(browse.exists && browse.isHittable, app, "cancel-browse-back")
             browse.tap()
-            print("SYSTEM_FILES_CANCEL_ROOT\n\(app.debugDescription)")
+            // The remote Browse transition took ~42 s on the recorded runner.
+            // Observe the unique button directly, without a full tree dump or
+            // the generic lookup's repeated existence checks during transition.
+            let start = ProcessInfo.processInfo.systemUptime
+            let readyToCancel = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                cancel.exists && cancel.isEnabled && cancel.isHittable
+            }, object: nil)
+            let actionable = XCTWaiter.wait(for: [readyToCancel], timeout: 65) == .completed
+            print("SYSTEM_FILES_CANCEL_ROOT actionable=\(actionable) wait=\(ProcessInfo.processInfo.systemUptime - start)")
+            try require(actionable, app, "cancel-root-action")
             capture(app, "40-files--ui-cancel-browse-root")
-            let rootCancel = try waitFor(["Cancel", "取消"], app, "cancel-root-action", within: navigation)
-            rootCancel.tap()
+            cancel.tap()
         }
         try require(app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].waitForNonExistence(timeout: 10), app, "save-cancel-dismiss")
         // A cancelled Save to Files must not become an externally-saved receipt.
