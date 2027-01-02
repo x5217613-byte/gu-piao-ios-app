@@ -93,8 +93,8 @@ final class FilesAndAHInteractionTests: XCTestCase {
     private func localDocuments(_ app: XCUIApplication, phase: String) throws {
         // Navigate only through the actual system provider. No app-side Documents
         // write, URL injection, decoder call or test-owned picker is a substitute.
+        let localRoot = app.otherElements.matching(NSPredicate(format: "identifier CONTAINS %@ AND identifier CONTAINS %@", "DOC.browsingRoot", "com.apple.FileProvider.LocalStorage")).firstMatch
         for _ in 0..<6 {
-            let localRoot = app.otherElements.matching(NSPredicate(format: "identifier CONTAINS %@ AND identifier CONTAINS %@", "DOC.browsingRoot", "com.apple.FileProvider.LocalStorage")).firstMatch
             if localRoot.exists { break }
             let picker = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.browsingRoot")).firstMatch
             let local = named(["On My iPhone", "在我的 iPhone 上", "我的 iPhone"], picker)
@@ -119,15 +119,31 @@ final class FilesAndAHInteractionTests: XCTestCase {
             let menu = app.collectionViews.containing(.button, identifier: "DOC.sortMenuButton.kind").firstMatch
             let create = try waitFor(["New Folder", "新建文件夹"], app, "new-folder", within: menu)
             create.tap()
-            let dialog = app.alerts.firstMatch
-            let field = dialog.textFields.firstMatch
-            try require(field.waitForExistence(timeout: 5), app, "folder-name")
-            field.tap(); field.typeText(filesFolder)
-            let done = try waitFor(["Done", "完成", "Create", "创建"], app, "folder-create", within: dialog)
+            // Files selects the default name inline. Tapping again collapses
+            // that selection. The separate Save As field names the JSON file.
+            let field = localRoot.collectionViews["File View"].textViews["DOC.inlineRenameField"]
+            try require(field.waitForExistence(timeout: 5) && field.isEnabled, app, "folder-name")
+            let introduction = app.otherElements["UIContinuousPathIntroductionView"]
+            let done = app.keyboards.buttons["Done"]
+            let keyboardReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                introduction.exists || (done.exists && done.isHittable)
+            }, object: nil)
+            try require(XCTWaiter.wait(for: [keyboardReady], timeout: 10) == .completed, app, "folder-keyboard")
+            if introduction.exists {
+                let proceed = try waitFor(["Continue", "继续"], app, "folder-keyboard-intro", within: introduction)
+                proceed.tap()
+                try require(introduction.waitForNonExistence(timeout: 5), app, "folder-keyboard-dismiss")
+            }
+            field.typeText(filesFolder)
+            try require((field.value as? String) == filesFolder, app, "folder-name-replaced")
+            let canFinish = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                done.exists && done.isEnabled && done.isHittable
+            }, object: nil)
+            try require(XCTWaiter.wait(for: [canFinish], timeout: 15) == .completed, app, "folder-create")
             done.tap()
+            try require(field.waitForNonExistence(timeout: 10), app, "folder-rename-finished")
         }
-        let picker = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.browsingRoot")).firstMatch
-        let folder = try waitFor([filesFolder], app, "local-random-folder", within: picker)
+        let folder = try waitFor([filesFolder], app, "local-random-folder", within: localRoot)
         folder.tap()
         print("SYSTEM_FILES_LOCAL_DOCUMENTS\n\(app.debugDescription)")
         capture(app, "40-files--ui-\(phase)-local-documents")
