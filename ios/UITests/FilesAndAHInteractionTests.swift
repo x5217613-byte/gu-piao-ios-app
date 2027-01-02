@@ -134,9 +134,29 @@ final class FilesAndAHInteractionTests: XCTestCase {
     }
     func test40SystemSaveToFilesCancelSaveReopenAndRestorePreviewCancel() throws {
         let app = launch()
+        // launch() returning is not proof that the isolated fixture's AX nodes
+        // exist. Capture before querying labels so an empty startup tree leaves
+        // evidence even with continueAfterFailure disabled.
+        capture(app, "40-files--ui-startup-before-ready")
+        print("SYSTEM_FILES_STARTUP state=\(app.state.rawValue)\n\(app.debugDescription)")
+        let hashNode = app.staticTexts["test-disk-hash"]
+        let revisionNode = app.staticTexts["test-ledger-revision"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.state == .runningForeground && hashNode.exists && revisionNode.exists
+                && app.tabBars.buttons["更多"].exists
+        }, object: nil)
+        let didBecomeReady = XCTWaiter.wait(for: [ready], timeout: 15) == .completed
+        if !didBecomeReady {
+            capture(app, "40-files--ui-startup-not-ready")
+            print("SYSTEM_FILES_STARTUP_FAILED state=\(app.state.rawValue)\n\(app.debugDescription)")
+        }
+        try require(didBecomeReady, app, "startup-fixture-ready")
         let hash = app.staticTexts["test-disk-hash"].label
         let revision = app.staticTexts["test-ledger-revision"].label
         XCTAssertFalse(hash.isEmpty)
+        XCTAssertEqual(hash.count, 64)
+        XCTAssertTrue(hash.allSatisfy { $0.isHexDigit })
+        XCTAssertFalse(revision.isEmpty)
         app.tabBars.buttons["更多"].tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "备份与恢复")).firstMatch.tap()
         app.buttons["导出备份"].tap()
