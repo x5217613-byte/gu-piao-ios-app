@@ -133,11 +133,17 @@ final class FilesAndAHInteractionTests: XCTestCase {
         let cancel = named(["Cancel", "取消"], app)
         if cancel.exists && cancel.isHittable { cancel.tap() }
         else {
-            // The observed system save sheet has Browse/More/Save and no Cancel.
-            // Dismiss its actual sheet with the native downward drag instead.
+            // The observed local-location page exposes Browse, not Cancel, and
+            // does not dismiss on a navigation-bar drag. Return through the
+            // actual system BackButton and require an explicit cancel action.
             let navigation = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
-            navigation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.1,
-                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96)))
+            let browse = navigation.buttons["BackButton"]
+            try require(browse.exists && browse.isHittable, app, "cancel-browse-back")
+            browse.tap()
+            print("SYSTEM_FILES_CANCEL_ROOT\n\(app.debugDescription)")
+            capture(app, "40-files--ui-cancel-browse-root")
+            let rootCancel = try waitFor(["Cancel", "取消"], app, "cancel-root-action")
+            rootCancel.tap()
         }
         try require(app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].waitForNonExistence(timeout: 10), app, "save-cancel-dismiss")
         // A cancelled Save to Files must not become an externally-saved receipt.
